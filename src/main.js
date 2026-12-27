@@ -1,0 +1,361 @@
+import './style.css';
+import { Game } from './game.js';
+import { CAT, CATEGORIES, STAFF, COASTER_STATION_COST, COASTER_NODE_COST, HU } from './data.js';
+import { t, applyI18n, setLang, getLang, LANGS } from './i18n.js';
+import { api, auth, errKey } from './net.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(k));
+  return el;
+}
+const fmt = (n) => (n === Infinity ? '∞' : Math.round(n).toLocaleString());
+const KIND_COLOR = { ride: '#2e86ab', shop: '#e4572e', scenery: '#3fa34d', tool: '#8a8f87', staff: '#8e5cc0', park: '#c58a12' };
+
+// ---------- 효과음 ----------
+let audio = null;
+const prefs = Object.assign({ sound: true, shadows: true, quality: 'high' }, JSON.parse(localStorage.getItem('pf_prefs') || '{}'));
+function sfx(kind) {
+  if (!prefs.sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain(); o.connect(g); g.connect(audio.destination);
+    const f = { build: [420, 640], del: [300, 150], bad: [180, 140], tick: [520, 540], ok: [500, 760] }[kind] || [400, 400];
+    const now = audio.currentTime; o.type = kind === 'bad' ? 'square' : 'triangle';
+    o.frequency.setValueAtTime(f[0], now); o.frequency.linearRampToValueAtTime(f[1], now + 0.1);
+    g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.07, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    o.start(now); o.stop(now + 0.18);
+  } catch { /* 오디오 불가 */ }
+}
+function toast(msg) {
+  const el = h('div', { class: 'toast' }, msg); $('#toasts').append(el);
+  while ($('#toasts').children.length > 4) $('#toasts').firstChild.remove();
+  setTimeout(() => el.remove(), 3600);
+}
+
+// ---------- 게임 / 상태 ----------
+const state = { tab: 'tools', cfg: null, inGame: false, player: auth.get(), paused: false };
+let game, ui = {}, selectedObj = null;
+
+function boot() {
+  const cv = $('#cv');
+  game = new Game(cv, {
+    hud: updateHud, toast, sfx, select: onSelect, tool: onTool, cs: onCs,
+    togglePause: () => setSpeed(game.speed === 0 ? (state.lastSpeed || 1) : 0),
+    dayEnd: () => { autosave(); submitScoreSilent(); }
+  });
+  game.opt = { shadows: prefs.shadows, quality: prefs.quality }; game.applyOptions();
+  buildHud();
+  game.start();
+  loadConfig();
+  showMainMenu();
+  setInterval(autosave, 30000);
+  window.__game = game;
+}
+
+async function loadConfig() {
+  try { state.cfg = await api.config(); game.spawnMult = state.cfg.spawnMult ?? 1; } catch { state.cfg = null; }
+  if (!$('#menu-ann')) return;
+  renderAnn();
+}
+function renderAnn() {
+  const box = $('#menu-ann'); if (!box) return; box.replaceChildren();
+  const c = state.cfg; if (!c) return;
+  if (c.maintenance) box.append(h('div', { class: 'ann maint' }, h('b', {}, t('maint.title')), c.maintenanceMsg ? ' — ' + c.maintenanceMsg : ''));
+  const a = c.announce?.[getLang()] || c.announce?.en || '';
+  if (a) box.append(h('div', { class: 'ann' }, h('b', {}, t('ann.title') + ': '), a));
+}
+
+// ---------- HUD ----------
+function buildHud() {
+  const ui0 = $('#ui'); ui0.replaceChildren();
+  ui.top = h('div', { id: 'top' });
+  ui.chips = {};
+  const mk = (id, key) => { const b = h('b', {}, '-'); const c = h('div', { class: 'chip' + (id === 'name' ? ' name' : '') }, h('small', { 'data-k': key }, key ? t(key) : ''), b); ui.chips[id] = { c, b, s: c.firstChild }; return c; };
+  ui.top.append(mk('name', ''), mk('cash', 'top.cash'), mk('guests', 'top.guests'), mk('rating', 'top.rating'), mk('time', 'top.day'), h('div', { class: 'spacer' }));
+  ui.speed = h('div', { class: 'seg' }, ...[[0, '||'], [1, '1x'], [2, '2x'], [4, '4x']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => setSpeed(v), title: v === 0 ? t('top.pause') : '' }, l)));
+  ui.top.append(ui.speed, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
+  ui.bottom = h('div', { id: 'bottom' }, ui.hint = h('div', { id: 'hint', class: 'hide' }), ui.tabs = h('div', { id: 'tabs' }), ui.items = h('div', { id: 'items' }));
+  ui.side = h('div', { class: 'side hide' });
+  ui.goals = h('div', { id: 'goals', class: 'hide' });
+  ui.cs = h('div', { id: 'cs', class: 'hide' });
+  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs);
+  buildTabs();
+}
+function buildTabs() {
+  const tabs = [['tools', 'cat.tools'], ['rides', 'cat.rides'], ['shops', 'cat.shops'], ['scenery', 'cat.scenery'], ['staff', 'tool.staff'], ['park', 'stat.value']];
+  ui.tabs.replaceChildren(...tabs.map(([id, k]) => h('button', { class: state.tab === id ? 'on' : '', onclick: () => { state.tab = id; buildTabs(); }, 'data-id': id }, id === 'park' ? t('top.ticket') + ' · ' + t('stat.value').split(' ')[0] : t(k))));
+  buildItems();
+}
+function costLabel(c) { return game.mode === 'sandbox' ? '' : fmt(c); }
+function itemBtn(label, sub, color, on, onclick, na) {
+  return h('button', { class: 'item' + (on ? ' on' : '') + (na ? ' na' : ''), style: { '--c': color }, onclick }, h('b', {}, label), h('small', {}, sub));
+}
+function buildItems() {
+  const box = ui.items; box.replaceChildren();
+  const tool = game.tool;
+  if (state.tab === 'tools') {
+    const tools = [['select', 'tool.select'], ['path', 'tool.path'], ['bulldoze', 'tool.bulldoze'], ['raise', 'tool.raise'], ['lower', 'tool.lower']];
+    for (const [id, k] of tools) box.append(itemBtn(t(k), id === 'path' ? t('build.cost') + ' 12' : '', KIND_COLOR.tool, tool?.type === id, () => game.setTool({ type: id })));
+    if (tool?.type === 'raise' || tool?.type === 'lower') {
+      box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, '◻'), h('input', { type: 'range', min: 1, max: 3, value: game.brush, oninput: (e) => { game.brush = +e.target.value; } }), h('span', {}, '◼'))));
+    }
+  } else if (state.tab === 'staff') {
+    for (const k of ['jan', 'mech']) {
+      const s = STAFF[k]; const n = game.staff[k];
+      box.append(h('div', { class: 'card' }, h('b', {}, t(k === 'jan' ? 'n.janitor' : 'n.mechanic')), h('small', { style: { color: 'var(--sub)', maxWidth: '230px' } }, t(`staff.${k}.desc`)),
+        h('div', { class: 'row' }, h('span', {}, `${t('staff.count')}: ${n}`), h('span', {}, `${t('staff.wage')} ${fmt(s.wage)}`)),
+        h('div', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => { if (!game.spend(s.cost)) { toast(t('build.nomoney')); sfx('bad'); return; } game.staff[k]++; game.syncStaff(); sfx('build'); buildItems(); } }, `${t('staff.hire')} ${costLabel(s.cost)}`),
+          h('button', { class: 'btn', disabled: n <= 0, onclick: () => { game.staff[k]--; game.syncStaff(); buildItems(); } }, t('staff.fire')))));
+    }
+  } else if (state.tab === 'park') {
+    const st = game.stats;
+    box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', {}, t('top.ticket')), h('b', { id: 'tick-v' }, fmt(game.ticket))),
+      h('input', { type: 'range', min: 0, max: 40, value: game.ticket, oninput: (e) => { game.ticket = +e.target.value; $('#tick-v').textContent = fmt(game.ticket); } })));
+    box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
+  } else {
+    const cat = CATEGORIES.find((c) => c.id === state.tab);
+    for (const id of cat.items) {
+      const isC = id === 'coaster'; const c = CAT[id];
+      const cost = isC ? COASTER_STATION_COST : c.cost;
+      const on = tool && ((tool.type === 'place' && tool.id === id) || (tool.type === 'coaster' && isC));
+      box.append(itemBtn(t('n.' + id), costLabel(cost) + (isC ? '+' : ''), KIND_COLOR[isC ? 'ride' : c.k], on, () => { game.rot = 0; game.setTool(isC ? { type: 'coaster' } : { type: 'place', id }); }, game.mode !== 'sandbox' && cost > game.cash));
+    }
+  }
+  updateHint();
+}
+function onTool() { if (!game || !ui.items) return; buildItems(); }
+function updateHint() {
+  if (!game || !ui.hint) return;
+  const tl = game.tool; let msg = '';
+  if (tl?.type === 'place') msg = `${t('build.place')} · ${t('build.rotate')}`;
+  else if (tl?.type === 'path') msg = t('build.hint.path');
+  else if (tl?.type === 'raise' || tl?.type === 'lower') msg = t('build.hint.terrain');
+  else if (tl?.type === 'bulldoze') msg = t('build.hint.bulldoze');
+  ui.hint.textContent = msg; ui.hint.classList.toggle('hide', !msg);
+}
+function setSpeed(v) {
+  if (v > 0) state.lastSpeed = v; game.speed = v; updateSpeedUi();
+}
+function updateSpeedUi() { ui.speed.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.v === game.speed)); }
+function updateHud() {
+  if (!ui.chips) return;
+  const c = ui.chips;
+  c.name.b.textContent = game.parkName + (game.mode === 'sandbox' ? ` · ${t('top.sandbox')}` : '');
+  c.cash.b.textContent = game.mode === 'sandbox' ? '∞' : fmt(game.cash); c.cash.c.classList.toggle('warn', game.mode !== 'sandbox' && game.cash < 0);
+  c.guests.b.textContent = game.guests.length;
+  c.rating.b.textContent = Math.round(game.stats.rating);
+  const hr = game.hourNow ?? 8; const hh = Math.floor(hr), mm = Math.floor((hr - hh) * 60 / 10) * 10;
+  c.time.s.textContent = t('top.day') + ' ' + game.day; c.time.b.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  c.cash.s.textContent = t('top.cash'); c.guests.s.textContent = t('top.guests'); c.rating.s.textContent = t('top.rating');
+  updateSpeedUi();
+  if (game.mode === 'career') {
+    ui.goals.classList.remove('hide'); ui.goals.replaceChildren(h('h4', {}, t('goal.title')), ...game.goals().map((g) => h('div', { class: 'g' + (game.goalDone[g.id] ? ' done' : '') }, h('span', {}, t('goal.' + g.id)), h('span', {}, g.prog))));
+  } else ui.goals.classList.add('hide');
+  if (state.tab === 'park' && !document.activeElement?.matches?.('input')) buildItems();
+  if (selectedObj) renderInfo(selectedObj, true);
+}
+
+// ---------- 선택 정보 패널 ----------
+function onSelect(o) { if (!ui.side) return; selectedObj = o; if (!o) ui.side.classList.add('hide'); else renderInfo(o); }
+function bar(v, max = 10, warn = false) { return h('div', { class: 'bar' + (warn ? ' warn' : '') }, h('i', { style: { width: Math.min(100, v / max * 100) + '%' } })); }
+function renderInfo(o, soft) {
+  if (!game.objs.has(o.id)) { ui.side.classList.add('hide'); selectedObj = null; return; }
+  if (soft && ui.side.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
+    const q = $('#info-dyn'); if (q) fillDyn(q, o); return;
+  }
+  ui.side.classList.remove('hide'); ui.side.replaceChildren();
+  const name = o.type === 'coaster' ? `${t('n.coaster')} ${o.name}` : t('n.' + o.type);
+  ui.side.append(h('h3', {}, name, h('button', { class: 'x', onclick: () => { game.selected = null; onSelect(null); } }, '×')));
+  const dyn = h('div', { id: 'info-dyn' }); ui.side.append(dyn); fillDyn(dyn, o);
+  if (o.kind === 'ride' || o.kind === 'shop') {
+    const max = o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30);
+    ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
+  }
+  const btns = h('div', { class: 'btns' });
+  if (o.kind === 'ride') btns.append(h('button', { class: 'btn', onclick: () => { o.open = !o.open; renderInfo(o); } }, t('info.toggle')));
+  if (o.type !== 'gate') btns.append(h('button', { class: 'btn danger', onclick: () => { game.removeObject(o); sfx('del'); toast(t('build.sold')); } }, t('info.sell')));
+  ui.side.append(btns);
+}
+function fillDyn(el, o) {
+  el.replaceChildren();
+  const kv = (k, v) => h('div', { class: 'kv' }, h('span', {}, k), h('span', {}, v));
+  if (!o.access.length && (o.kind === 'ride' || o.kind === 'shop')) el.append(h('div', { class: 'note' }, t('info.noaccess')));
+  if (o.kind === 'ride') {
+    const stat = o.broken ? t('info.broken') : !o.open ? t('info.closed') : o.state === 'run' ? t('info.running') : t('info.idle');
+    el.append(kv(t('info.status'), stat));
+    el.append(kv(t('info.excitement'), o.exc.toFixed(1)), bar(o.exc), kv(t('info.intensity'), o.int.toFixed(1)), bar(o.int, 10, o.int > 7), kv(t('info.nausea'), o.nau.toFixed(1)), bar(o.nau, 10, o.nau > 6));
+    el.append(kv(t('info.queue'), `${o.queue.length}`), kv(t('info.riders'), fmt(o.riders)), kv(t('info.income'), fmt(o.revenue)), kv(t('info.reliability'), Math.round(o.rel) + '%'), bar(o.rel, 100, o.rel < 40));
+    if (o.type === 'coaster') {
+      const s = o.an.stats;
+      el.append(kv(t('info.coaster.len'), Math.round(s.len) + ' ' + t('info.unit.m')), kv(t('info.coaster.speed'), Math.round(s.maxV * 3.6) + ' ' + t('info.unit.kmh')), kv(t('info.coaster.height'), s.height.toFixed(1) + ' ' + t('info.unit.m')), kv(t('info.coaster.g'), s.maxG.toFixed(1)), kv(t('info.coaster.drops'), s.drops));
+      if (s.stalls > o.an.n * 0.08) el.append(h('div', { class: 'note' }, t('info.coaster.stall')));
+      if (s.maxG > 4.5) el.append(h('div', { class: 'note' }, t('info.coaster.gwarn')));
+    }
+  } else if (o.kind === 'shop') {
+    el.append(kv(t('info.riders'), fmt(o.visits)), kv(t('info.income'), fmt(o.revenue)));
+  }
+  if (CAT[o.type]?.up) el.append(kv(t('info.upkeep'), fmt(CAT[o.type].up)));
+}
+
+// ---------- 코스터 설계 패널 ----------
+function onCs(cs) {
+  if (!ui.cs) return;
+  if (!cs) { ui.cs.classList.add('hide'); return; }
+  ui.cs.classList.remove('hide'); ui.cs.replaceChildren(
+    h('h4', {}, t('cs.title')),
+    h('p', {}, cs.nodes.length === 0 ? t('cs.hint1') : t('cs.hint2')),
+    h('div', { class: 'row' },
+      h('span', {}, `${t('cs.height')}: `, h('b', {}, (cs.h * HU).toFixed(1) + ' ' + t('info.unit.m'))),
+      h('button', { class: 'btn', onclick: () => game.csSetH(-1) }, '−'), h('button', { class: 'btn', onclick: () => game.csSetH(1) }, '+'),
+      h('span', {}, `${t('cs.points')}: ${cs.nodes.length}`), h('span', {}, `${t('cs.cost')}: ${costLabel(game.csCost()) || '0'}`)),
+    h('div', { class: 'row', style: { marginTop: '8px' } },
+      h('button', { class: 'btn', onclick: () => game.csUndo() }, t('cs.undo')),
+      h('button', { class: 'btn pri', onclick: () => game.csFinish() }, t('cs.finish')),
+      h('button', { class: 'btn danger', onclick: () => game.setTool({ type: 'select' }) }, t('cs.cancel'))));
+}
+
+// ---------- 모달 ----------
+function modal(title, content, opts = {}) {
+  closeModal();
+  const m = h('div', { class: 'modal' + (opts.wide ? ' wide' : '') }, h('h2', {}, title, opts.nox ? null : h('button', { class: 'x', onclick: () => closeModal() }, '×')), content);
+  const v = h('div', { class: 'veil' + (opts.menu ? ' menu' : ''), onpointerdown: (e) => { if (e.target === v && !opts.nox) closeModal(); } }, m);
+  $('#modal-root').append(v); return m;
+}
+function closeModal() { $('#modal-root').replaceChildren(); }
+function field(label, input) { return h('div', { class: 'field' }, h('label', {}, label), input); }
+
+function showMainMenu() {
+  game.setSpeedBackup = game.speed; game.speed = 0; updateSpeedUi();
+  const hasAuto = !!localStorage.getItem('pf_auto');
+  const card = h('div', { class: 'modal menu-card' },
+    h('p', { class: 'logo' }, 'ParkForge'), h('p', { class: 'sub' }, t('app.sub')), h('div', { id: 'menu-ann' }),
+    h('div', { class: 'col' },
+      hasAuto ? h('button', { class: 'btn pri', onclick: () => { loadLocal('pf_auto'); closeModal(); startPlay(); } }, t('menu.continue')) : null,
+      h('button', { class: 'btn' + (hasAuto ? '' : ' pri'), onclick: () => newGameDialog('career') }, t('menu.career'), h('small', {}, t('menu.career.desc'))),
+      h('button', { class: 'btn', onclick: () => newGameDialog('sandbox') }, t('menu.sandbox'), h('small', {}, t('menu.sandbox.desc'))),
+      h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showGallery }, t('menu.gallery')), h('button', { class: 'btn', onclick: showLeaderboard }, t('menu.leaderboard'))),
+      h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showSettings }, t('menu.settings')), h('button', { class: 'btn', onclick: showHelp }, t('menu.help')))));
+  const v = h('div', { class: 'veil menu' }, card); closeModal(); $('#modal-root').append(v); renderAnn();
+}
+function startPlay() { state.inGame = true; setSpeed(1); game.setTool({ type: 'select' }); buildTabs(); updateHud(); onSelect(null); }
+function newGameDialog(mode) {
+  const inp = h('input', { type: 'text', maxlength: 24, value: t('park.default') });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('.modal .btn.pri')?.click(); });
+  const m = modal(t('newgame.name'), h('div', {}, field('', inp), h('div', { class: 'btns' }, h('button', { class: 'btn pri', onclick: () => {
+    game.newGame({ mode, name: inp.value.trim() || t('park.default'), startCash: state.cfg?.startCash ?? 30000, spawnMult: state.cfg?.spawnMult ?? 1 });
+    closeModal(); startPlay(); state.tab = 'tools'; buildTabs();
+    const a = state.cfg?.announce?.[getLang()]; if (a) toast(a);
+  } }, t('newgame.start')), h('button', { class: 'btn', onclick: () => showMainMenu() }, t('common.cancel')))), { menu: true, nox: true });
+  setTimeout(() => inp.select(), 50);
+}
+function showPauseMenu() {
+  const prev = game.speed; game.speed = 0; updateSpeedUi();
+  const back = () => { closeModal(); setSpeed(prev || 1); };
+  const m = modal(game.parkName, h('div', { class: 'menu-card' }, h('div', { class: 'col' },
+    h('button', { class: 'btn pri', onclick: back }, t('menu.resume')),
+    h('button', { class: 'btn', onclick: () => showSaveLoad(back) }, t('menu.save')),
+    h('button', { class: 'btn', onclick: showGallery }, t('menu.gallery')),
+    h('button', { class: 'btn', onclick: showLeaderboard }, t('menu.leaderboard')),
+    h('button', { class: 'btn', onclick: () => showSettings(() => showPauseMenu()) }, t('menu.settings')),
+    h('button', { class: 'btn', onclick: showHelp }, t('menu.help')),
+    h('button', { class: 'btn danger', onclick: () => { autosave(); showMainMenu(); } }, t('menu.quit')))), { nox: true });
+}
+function showHelp() {
+  modal(t('help.title'), h('ul', { class: 'help' }, ...[1, 2, 3, 4, 5, 6].map((i) => h('li', {}, t('help.l' + i)))));
+}
+function showSettings(after) {
+  const lang = h('select', { onchange: (e) => { setLang(e.target.value); buildHud(); updateHud(); (after || showMainMenu)(); } }, ...LANGS.map(([c, n]) => h('option', { value: c, selected: c === getLang() }, n)));
+  const nick = h('input', { type: 'text', maxlength: 20, value: auth.get()?.name || localStorage.getItem('pf_nick') || '' });
+  const sound = h('select', { onchange: (e) => { prefs.sound = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.sound }, t('set.on')), h('option', { value: 0, selected: !prefs.sound }, t('set.off')));
+  const sh = h('select', { onchange: (e) => { prefs.shadows = e.target.value === '1'; savePrefs(); game.opt.shadows = prefs.shadows; game.applyOptions(); } }, h('option', { value: 1, selected: prefs.shadows }, t('set.on')), h('option', { value: 0, selected: !prefs.shadows }, t('set.off')));
+  const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
+  const msg = h('div', { class: 'note ok' });
+  const save = h('button', { class: 'btn pri', onclick: async () => {
+    const n = nick.value.trim(); localStorage.setItem('pf_nick', n); if (!n) return;
+    try { await api.ensurePlayer(n); msg.textContent = t('toast.saved'); } catch (e) { msg.textContent = t(errKey(e)); }
+  } }, t('set.save'));
+  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q)));
+}
+function savePrefs() { localStorage.setItem('pf_prefs', JSON.stringify(prefs)); }
+
+// ---------- 저장 / 불러오기 ----------
+function autosave() { if (!state.inGame) return; try { localStorage.setItem('pf_auto', JSON.stringify(game.serialize())); } catch { /* 용량 */ } }
+function loadLocal(key) { try { const d = JSON.parse(localStorage.getItem(key)); if (d) { game.load(d); return true; } } catch { toast(t('err.generic')); } return false; }
+function showSaveLoad(back) {
+  const body = h('div', { class: 'slots' });
+  const msg = h('div', { class: 'note ok' });
+  for (let s = 0; s < 3; s++) {
+    const local = localStorage.getItem('pf_slot_' + s); let meta = '';
+    try { const d = JSON.parse(local); meta = d ? `${d.name} · ${t('top.day')} ${d.day}` : t('common.empty'); } catch { meta = t('common.empty'); }
+    body.append(h('div', { class: 'slot' }, h('div', { class: 't' }, `${t('save.slot')} ${s + 1}`, h('span', {}, meta)),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn', onclick: () => { localStorage.setItem('pf_slot_' + s, JSON.stringify(game.serialize())); toast(t('toast.saved')); showSaveLoad(back); } }, t('save.local')),
+        h('button', { class: 'btn', disabled: !local, onclick: () => { loadLocal('pf_slot_' + s); closeModal(); onSelect(null); updateHud(); buildTabs(); setSpeed(1); toast(t('toast.loaded')); } }, t('common.load')),
+        h('button', { class: 'btn', onclick: async () => { try { await ensureAuth(); await api.cloudSave(s, game.serialize()); msg.textContent = t('toast.saved'); } catch (e) { msg.textContent = t(errKey(e)); } } }, t('save.cloud')),
+        h('button', { class: 'btn', onclick: async () => { try { await ensureAuth(); const r = await api.cloudLoad(s); game.load(JSON.parse(r.data)); closeModal(); onSelect(null); updateHud(); buildTabs(); setSpeed(1); toast(t('toast.loaded')); } catch (e) { msg.textContent = e.message === 'not_found' ? t('common.empty') : t(errKey(e)); } } }, t('save.cloudload')))));
+  }
+  const title = h('input', { type: 'text', maxlength: 40, value: game.parkName });
+  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'hide', onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { game.load(JSON.parse(await f.text())); closeModal(); onSelect(null); updateHud(); buildTabs(); setSpeed(1); toast(t('toast.loaded')); } catch { toast(t('err.generic')); } } });
+  body.append(
+    h('div', { class: 'slot' }, h('div', { class: 't' }, t('save.share')), field(t('save.title'), title), h('div', { class: 'btns' },
+      h('button', { class: 'btn pri', onclick: async () => { try { await ensureAuth(); const th = game.capture(); await api.share(title.value.trim() || game.parkName, game.serialize(), th, { guests: game.guests.length, rating: Math.round(game.stats.rating), value: game.parkValue(), rides: [...game.objs.values()].filter((o) => o.kind === 'ride').length }); msg.textContent = t('toast.shared'); toast(t('toast.shared')); } catch (e) { msg.textContent = t(errKey(e)); } } }, t('save.share')),
+      h('button', { class: 'btn', disabled: game.mode !== 'career', onclick: async () => { try { await ensureAuth(); await submitScore(true); } catch (e) { msg.textContent = t(errKey(e)); } } }, t('save.submit')),
+      h('button', { class: 'btn', onclick: () => { const blob = new Blob([JSON.stringify(game.serialize())], { type: 'application/json' }); const a = h('a', { href: URL.createObjectURL(blob), download: `${game.parkName || 'park'}.json` }); a.click(); } }, t('save.export')),
+      h('button', { class: 'btn', onclick: () => file.click() }, t('save.import')), file)), msg);
+  const m = modal(t('menu.save'), body);
+}
+async function ensureAuth() {
+  let a = auth.get();
+  if (!a) { const n = localStorage.getItem('pf_nick') || ('Player' + Math.floor(Math.random() * 9000 + 1000)); a = await api.ensurePlayer(n); }
+  return a;
+}
+async function submitScore(loud) {
+  const r = await api.score({ guests: game.stats.totalGuests, value: game.parkValue(), rating: Math.round(game.stats.rating), days: game.day });
+  if (loud) toast(`${t('toast.score')}: ${r.rank}`);
+}
+async function submitScoreSilent() { if (game.mode !== 'career' || !auth.get() || game.day % 3) return; try { await submitScore(false); } catch { /* 무시 */ } }
+
+// ---------- 갤러리 / 순위표 ----------
+async function showGallery() {
+  let sort = 'new';
+  const list = h('div', { class: 'grid' }); const wrap = h('div', {});
+  const tabs = h('div', { class: 'tabs2' });
+  const load = async () => {
+    tabs.replaceChildren(...[['new', 'gal.sort.new'], ['likes', 'gal.sort.likes']].map(([k, l]) => h('button', { class: 'btn' + (sort === k ? ' pri' : ''), onclick: () => { sort = k; load(); } }, t(l))));
+    list.replaceChildren(h('div', { class: 'empty' }, t('common.loading')));
+    try {
+      const r = await api.gallery(sort); list.replaceChildren();
+      if (!r.parks.length) list.append(h('div', { class: 'empty' }, t('gal.empty')));
+      for (const p of r.parks) {
+        let st = {}; try { st = JSON.parse(p.stats || '{}'); } catch { /* 무시 */ }
+        const likeBtn = h('button', { class: 'btn', onclick: async () => { try { await ensureAuth(); const x = await api.like(p.id); likeBtn.textContent = `♥ ${x.likes}`; if (x.liked) sfx('ok'); } catch (e) { toast(t(errKey(e))); } } }, `♥ ${p.likes}`);
+        list.append(h('div', { class: 'pcard' }, p.thumb ? h('img', { class: 'th', src: p.thumb, alt: '' }) : h('div', { class: 'th' }),
+          h('div', { class: 'bd' }, h('b', {}, p.featured ? '★ ' + p.title : p.title), h('small', {}, `${t('gal.by')} ${p.author}`), h('small', {}, `${t('top.guests')} ${st.guests ?? 0} · ${t('top.rating')} ${st.rating ?? 0}`)),
+          h('div', { class: 'ft' }, h('button', { class: 'btn pri', onclick: async () => { try { const r2 = await api.park(p.id); const d = JSON.parse(r2.data); d.mode = 'sandbox'; game.load(d); game.parkName = p.title; closeModal(); startPlay(); } catch (e) { toast(t(errKey(e))); } } }, t('gal.visit')), likeBtn)));
+      }
+    } catch (e) { list.replaceChildren(h('div', { class: 'empty' }, t(errKey(e)))); }
+  };
+  wrap.append(tabs, list); modal(t('menu.gallery'), wrap, { wide: true }); load();
+}
+async function showLeaderboard() {
+  const body = h('div', {}, h('div', { class: 'empty' }, t('common.loading')));
+  modal(t('menu.leaderboard'), body, { wide: true });
+  try {
+    const r = await api.leaderboard();
+    if (!r.scores.length) { body.replaceChildren(h('div', { class: 'empty' }, t('lb.empty'))); return; }
+    body.replaceChildren(h('table', {}, h('tr', {}, h('th', {}, t('lb.rank')), h('th', {}, t('lb.name')), h('th', { class: 'n' }, t('top.guests')), h('th', { class: 'n' }, t('top.rating')), h('th', { class: 'n' }, t('top.day')), h('th', { class: 'n' }, t('lb.score'))),
+      ...r.scores.map((s, i) => h('tr', {}, h('td', {}, i + 1), h('td', {}, s.name), h('td', { class: 'n' }, fmt(s.guests)), h('td', { class: 'n' }, s.rating), h('td', { class: 'n' }, s.days), h('td', { class: 'n' }, h('b', {}, fmt(s.score)))))));
+  } catch (e) { body.replaceChildren(h('div', { class: 'empty' }, t(errKey(e)))); }
+}
+
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#modal-root').firstChild && state.inGame && !$('.menu-card .logo')) closeModal(); });
+boot();

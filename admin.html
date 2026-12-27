@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ParkForge Admin</title>
+<style>
+:root { --bg:#f6f4ee; --panel:#fdfcf8; --line:#d9d4c6; --ink:#25302b; --sub:#66716b; --acc:#2f7d6b; --warn:#c8472f; font-family:'Pretendard','Noto Sans KR','Segoe UI',system-ui,sans-serif; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); }
+header { display:flex; align-items:center; gap:12px; padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+header h1 { font-size:18px; margin:0; color:var(--acc); }
+nav { display:flex; gap:6px; flex:1; flex-wrap:wrap; }
+button { font:inherit; cursor:pointer; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 12px; color:inherit; }
+button.on, button.pri { background:var(--acc); color:#fff; border-color:var(--acc); }
+button.danger { color:var(--warn); border-color:#e3b9ae; }
+main { max-width:1100px; margin:0 auto; padding:20px; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; }
+.stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+.stat small { color:var(--sub); } .stat b { display:block; font-size:26px; margin-top:4px; }
+table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:14px; }
+th,td { padding:8px 10px; border-bottom:1px solid #ebe7da; text-align:left; vertical-align:middle; }
+th { color:var(--sub); font-weight:500; font-size:12px; background:#f1eee5; }
+input[type=text],input[type=number],input[type=password],textarea { width:100%; border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; background:#fff; }
+textarea { min-height:70px; resize:vertical; }
+.field { margin:12px 0; } .field label { display:block; font-size:13px; color:var(--sub); margin-bottom:4px; }
+.login { max-width:380px; margin:12vh auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:22px; }
+.msg { color:var(--sub); font-size:13px; margin-top:8px; min-height:18px; }
+.msg.err { color:var(--warn); }
+img.th { width:96px; height:54px; object-fit:cover; border-radius:4px; background:#dfe8e3; display:block; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.tag { font-size:11px; padding:2px 6px; border-radius:6px; background:#e5f2ee; color:var(--acc); }
+.tag.bad { background:#fde8e3; color:var(--warn); }
+.hide { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/admin.js"></script>
+</body>
+</html>

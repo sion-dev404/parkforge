@@ -1,0 +1,9 @@
+{
+  "name": "parkforge",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-01-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "parkforge", "database_id": "6d2b3713-4688-4798-8230-503bfd7e94fe" }
+  ]
+}
