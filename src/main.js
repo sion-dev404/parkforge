@@ -338,6 +338,7 @@ function showMainMenu() {
       h('button', { class: 'btn' + (hasAuto ? '' : ' pri'), onclick: () => newGameDialog('career') }, t('menu.career'), h('small', {}, t('menu.career.desc'))),
       h('button', { class: 'btn', onclick: () => newGameDialog('sandbox') }, t('menu.sandbox'), h('small', {}, t('menu.sandbox.desc'))),
       h('button', { class: 'btn', onclick: () => { game.newGame({ mode: 'sandbox', name: t('wp.name'), spawnMult: state.cfg?.spawnMult ?? 1 }); game.buildWaterpark(); closeModal(); startPlay(); state.tab = 'water'; buildTabs(); } }, t('menu.waterpark'), h('small', {}, t('menu.waterpark.desc'))),
+      h('button', { class: 'btn', onclick: () => { game.newGame({ mode: 'sandbox', name: t('crazy.name'), spawnMult: state.cfg?.spawnMult ?? 1 }); game.buildCrazyPark(); closeModal(); startPlay(); state.tab = 'rides'; buildTabs(); } }, t('menu.crazy'), h('small', {}, t('menu.crazy.desc'))),
       h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showGallery }, t('menu.gallery')), h('button', { class: 'btn', onclick: showLeaderboard }, t('menu.leaderboard'))),
       h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showSettings }, t('menu.settings')), h('button', { class: 'btn', onclick: showHelp }, t('menu.help')))));
   const v = h('div', { class: 'veil menu' }, card); closeModal(); $('#modal-root').append(v); renderAnn();

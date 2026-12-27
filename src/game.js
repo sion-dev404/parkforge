@@ -504,6 +504,49 @@ export class Game {
     const model = buildModel(o.type, { height: h }); model.group.position.copy(pos); model.group.rotation.y = ry; model.group.userData.id = o.id;
     this.objGroup.add(model.group); o.model = model; this.changed(); return true;
   }
+  // ---------- 미친 롤러코스터 맵: 수직 낙하 타워 + 초고속 발사 코스터 ----------
+  buildCrazyPark() {
+    const mid = N >> 1;
+    // 지형: 완만한 구릉 + 가장자리 산맥 (입구 쪽은 트임)
+    for (let z = 0; z <= N; z++) for (let x = 0; x <= N; x++) {
+      const edge = Math.min(x, z, N - x, N - z), rim = Math.max(0, (10 - edge) / 10);
+      let notch = Math.min(1, Math.max(0, (Math.abs(x - mid) - 3) / 5)); if (z > N / 2) notch = 1;
+      let hh = 5 + Math.sin(x * 0.35) * 1.6 + Math.cos(z * 0.3) * 1.6 + Math.sin((x + z) * 0.2) * 1.2;
+      hh += rim * rim * (30 + Math.sin(x * 1.3 + z * 0.7) * 5) * notch;
+      const road = Math.min(1, Math.max(0, (Math.abs(x - mid) - 2) / 3)); hh = 5 * (1 - road) + hh * road;
+      this.heights[ci(x, z)] = clamp(Math.round(hh), 0, MAXH);
+    }
+    this.refreshTerrain();
+    for (let z = 1; z <= N - 3; z++) this.setPath(mid, z, 1);
+    this.rebuildPathMesh(); this.recomputeAccess();
+    const gl = (x, z) => Math.ceil(this.groundAt(x + 0.5, z + 0.5) / HU);
+    const mk = (list) => list.map((a, i) => [a[0], a[1], i === 0 ? gl(a[0], a[1]) + 1 : Math.max(a[2], gl(a[0], a[1]) + 2)]);
+    // A: 수직 낙하 타워 — 접근 → 2바퀴 나선 상승(약 350m) → 거의 수직 낙하 → 초고속 주행
+    const A = [[29, 40, 0], [34, 39, 10], [38, 36, 14], [35, 31, 18]];
+    for (let k = 0; k < 16; k++) { const th = (120 + 45 * k) * Math.PI / 180, r = 7 - 0.12 * k; A.push([Math.round(36 + r * Math.cos(th)), Math.round(22 + r * Math.sin(th)), 20 + 45 * k]); }
+    A.push([34, 26, 712], [32, 25, 690], [31, 24, 540], [30, 23, 320], [29, 21, 130], [27, 18, 30], [27, 13, 7], [32, 9, 30], [38, 9, 70], [43, 14, 100],
+      [45, 22, 170], [45, 30, 60], [42, 36, 120], [37, 44, 30], [32, 44, 70], [29, 43, 20]);
+    const B = [[20, 10, 0], [14, 9, 10], [8, 7, 40], [4, 13, 160], [7, 21, 60], [4, 29, 200], [8, 37, 70], [5, 43, 22], [13, 45, 90], [19, 41, 30], [20, 34, 100], [14, 28, 40], [18, 20, 120], [20, 14, 22]];
+    const uniq = (L) => { const seen = new Set(); return L.filter((a) => { const k = a[0] + ',' + a[1]; if (seen.has(k)) return false; seen.add(k); return true; }); };
+    const ca = this.addCoaster(mk(uniq(A)), 0xe0332e, 5, '타워', true, 0);
+    const cb = this.addCoaster(mk(uniq(B)), 0x2f7fd0, 5, '로켓', true, 68);
+    for (const c of [ca, cb]) if (c) { c.price = 5; this.connectOne(c); }
+    // 상점과 장식
+    const shops = [['burger', mid + 3, 8, 3], ['drink', mid - 5, 14, 1], ['icecream', mid + 3, 18, 3], ['toilet', mid - 5, 24, 1], ['souvenir', mid + 3, 28, 3], ['burger', mid - 5, 32, 1], ['drink', mid + 3, 36, 3]];
+    for (const [type, x, z, r] of shops) if (this.canPlace(type, x, z, r)) this.addObject(type, x, z, r, null, true);
+    let n = 0;
+    for (let z = 2; z < N - 3; z += 3) for (const dx of [-2, 2]) {
+      const x = mid + dx; if (!inMap(x, z) || this.occ[ti(x, z)] || this.path[ti(x, z)]) continue;
+      this.addObject(['lamp', 'tree', 'flower', 'bench'][(n++) % 4], x, z, 0, null, true);
+    }
+    for (let i = 0; i < 70; i++) { const x = 2 + ((Math.random() * (N - 4)) | 0), z = 2 + ((Math.random() * (N - 4)) | 0); if (!this.occ[ti(x, z)] && !this.path[ti(x, z)] && Math.abs(x - mid) > 3) this.addObject(Math.random() < 0.5 ? 'pine' : 'tree', x, z, 0, null, true); }
+    this.autoConnect(); this.refreshTerrain(); this.rebuildPathMesh(); this.recomputeAccess();
+    this.ticket = 20; this.bargainAll = true; this.staff.jan = 6; this.staff.mech = 8; this.syncStaff();
+    const pathIdx = []; for (let i = 0; i < this.path.length; i++) if (this.path[i]) pathIdx.push(i);
+    for (let i = 0; i < 160; i++) { const gu = this.spawnGuest(); gu.stay = rnd(300, 900); const k = pathIdx[(Math.random() * pathIdx.length) | 0]; gu.tx = k % N; gu.tz = (k / N) | 0; gu.x = (gu.tx + 0.5) * TS + rnd(-0.6, 0.6); gu.z = (gu.tz + 0.5) * TS + rnd(-0.6, 0.6); this.guests.push(gu); }
+    this.cam = { x: 36 * TS, z: 30 * TS, yaw: 0.9, pitch: 0.45, dist: 330 };
+    return [ca, cb];
+  }
   buildWaterpark() {
     const mid = Math.floor(N / 2); const rows = [9, 24, 39];
     for (let z = 1; z <= N - 3; z++) this.setPath(mid, z, 1);
@@ -566,7 +609,7 @@ export class Game {
   }
   buildCoasterVisual(o) {
     if (o.grp) this.coasterGroup.remove(o.grp);
-    const an = analyze(o.nodes, (a, b) => this.groundAt(a, b)); o.an = an;
+    const an = analyze(o.nodes, (a, b) => this.groundAt(a, b), o.boost || 0); o.an = an;
     const grp = new THREE.Group(); grp.userData.coasterId = o.id;
     grp.add(buildTrackMesh(an, o.color, (a, b) => this.groundAt(a, b)));
     const train = buildTrain(o.color); grp.add(train.group); o.train = train;
@@ -574,10 +617,10 @@ export class Game {
     o.grp = grp; this.coasterGroup.add(grp);
     o.dur = an.rideTime; o.exc = an.stats.exc; o.int = an.stats.int; o.nau = an.stats.nau;
   }
-  addCoaster(nodes, color, price, name, free) {
+  addCoaster(nodes, color, price, name, free, boost = 0) {
     const cost = COASTER_STATION_COST + nodes.length * COASTER_NODE_COST;
     if (!free && !this.spend(cost)) return null;
-    const ob = { id: this.nextId++, type: 'coaster', kind: 'ride', nodes, color, name, price, open: true, queue: [], riding: [], state: 'idle', timer: 0, runT: 0,
+    const ob = { id: this.nextId++, type: 'coaster', kind: 'ride', boost, nodes, color, name, price, open: true, queue: [], riding: [], state: 'idle', timer: 0, runT: 0,
       broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost, access: [], cap: 16, f: { x: nodes[0][0], z: nodes[0][1], w: 1, d: 1 }, model: null };
     this.buildCoasterVisual(ob);
     for (const nd of nodes) if (!this.occ[ti(nd[0], nd[1])]) this.occ[ti(nd[0], nd[1])] = ob.id;
@@ -1371,7 +1414,7 @@ export class Game {
     const objs = []; const coasters = [];
     for (const o of this.objs.values()) {
       if (o.type === 'gate') continue;
-      if (o.type === 'coaster') coasters.push({ nodes: o.nodes, color: o.color, price: o.price, name: o.name, open: o.open });
+      if (o.type === 'coaster') coasters.push({ nodes: o.nodes, color: o.color, price: o.price, name: o.name, open: o.open, boost: o.boost || 0 });
       else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0, o.hgt || 0, o.launch || 0]);
     }
     let hs = ''; for (let i = 0; i < this.heights.length; i++) hs += String.fromCharCode(48 + this.heights[i]);
@@ -1387,7 +1430,7 @@ export class Game {
     for (let i = 0; i < this.path.length; i++) this.path[i] = Math.min(5, +d.ps[i] || 0);
     this.refreshTerrain(); this.rebuildPathMesh();
     for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4], height: a[6] || undefined, launch: a[7] || undefined }, true); if (o) o.open = a[5] !== 0; }
-    for (const c of d.coasters || []) { const o = this.addCoaster(c.nodes, c.color, c.price, c.name, true); if (o) o.open = c.open !== false; }
+    for (const c of d.coasters || []) { const o = this.addCoaster(c.nodes, c.color, c.price, c.name, true, c.boost || 0); if (o) o.open = c.open !== false; }
     this.rebuildPathMesh(); this.recomputeAccess(); this.syncStaff();
     if (d.cam) this.cam = { ...d.cam };
     this.cb.hud?.();

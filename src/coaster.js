@@ -6,7 +6,7 @@ import { mat } from './models.js';
 const GRAV = 9.8;
 export function nodeVec(n) { return new THREE.Vector3((n[0] + 0.5) * TS, n[2] * HU, (n[1] + 0.5) * TS); }
 
-export function analyze(nodes, groundAt) {
+export function analyze(nodes, groundAt, boost = 0) {
   const pts = nodes.map(nodeVec);
   const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
   const len = curve.getLength();
@@ -34,6 +34,7 @@ export function analyze(nodes, groundAt) {
       if (i >= brakeStart) cur = Math.max(2.2, Math.min(cur, cur - (i - brakeStart) * 0.0 - 0.0) * 1);
       if (i >= brakeStart) cur = Math.max(2.2, cur * 0.97);
       if (i < stationEnd) cur = Math.min(cur, 3.2);
+      else if (boost && i < stationEnd + Math.floor(n * 0.07)) cur = Math.max(cur, boost); // 발사(LSM) 구간
       if (pass === 1 || true) v[i] = cur;
     }
   }
@@ -47,13 +48,21 @@ export function analyze(nodes, groundAt) {
   }
   for (let r = 0; r < 4; r++) for (let i = 0; i < n; i++) bank[i] = (bank[(i - 1 + n) % n] + bank[i] * 2 + bank[(i + 1) % n]) / 4;
   const up0 = new THREE.Vector3(0, 1, 0);
+  // 회전 최소화 프레임(평행 이동)을 기본으로 하고, 수평에 가까울수록 "위쪽이 위"가 되도록 연속적으로 보정한다
+  let R0 = null;
   for (let i = 0; i < n; i++) {
-    const T = Tg[i];
-    let R = new THREE.Vector3().crossVectors(T, up0);
-    if (R.lengthSq() < 1e-5) R = Rt[i - 1] ? Rt[i - 1].clone() : new THREE.Vector3(1, 0, 0);
-    R.normalize();
-    let U = new THREE.Vector3().crossVectors(R, T).normalize();
-    const q = new THREE.Quaternion().setFromAxisAngle(T, bank[i]);
+    const T = Tg[i], hor = Math.hypot(T.x, T.z);
+    const Rh = new THREE.Vector3().crossVectors(T, up0);
+    if (hor > 1e-3) Rh.normalize();
+    if (!R0) R0 = hor > 1e-3 ? Rh.clone() : new THREE.Vector3(1, 0, 0);
+    else R0 = R0.clone().addScaledVector(T, -R0.dot(T)).normalize();
+    const w = THREE.MathUtils.smoothstep(hor, 0.1, 0.5);
+    if (hor > 1e-3 && w > 0) {
+      const cr = new THREE.Vector3().crossVectors(R0, Rh); const ang = Math.atan2(cr.dot(T), R0.dot(Rh));
+      R0.applyAxisAngle(T, ang * Math.min(1, w * ds * 2));
+    }
+    const R = R0.clone(); const U = new THREE.Vector3().crossVectors(R, T).normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(T, bank[i] * w);
     R.applyQuaternion(q); U.applyQuaternion(q);
     Rt.push(R); Up.push(U);
   }
@@ -123,16 +132,18 @@ export function buildTrackMesh(an, color, groundAt) {
   // 강철 지지탑: 기둥 2개 + 상단 빔 + 수평/X자 보강 + 받침판
   const mem = []; // [ax,ay,az,bx,by,bz,thick]
   const sstep = Math.max(1, Math.round(3.6 / an.ds));
-  for (let i = 0; i < n; i += sstep) {
+  const best = new Map(); // 같은 칸에서는 가장 높은 점만 탑을 세운다
+  for (let i = 0; i < n; i += sstep) { const cs = pts[i].y > 40 ? 10 : (pts[i].y > 14 ? 5 : 3.2); const key = cs + ':' + Math.round(pts[i].x / cs) + ',' + Math.round(pts[i].z / cs); const b = best.get(key); if (b === undefined || pts[i].y > pts[b].y) best.set(key, i); }
+  for (const i of best.values()) {
     const p = pts[i], gy = groundAt(p.x / TS, p.z / TS, true), top = p.y - 0.5, h = top - gy; if (h < 0.7) continue;
     let lx = R[i].x, lz = R[i].z; const ll = Math.hypot(lx, lz) || 1; lx /= ll; lz /= ll;
-    const wt = 0.62, wb = wt + Math.min(1.4, h * 0.05);
+    const wt = 0.62, wb = wt + Math.min(7, h * 0.035);
     const A = [p.x + lx * wt, top, p.z + lz * wt], B = [p.x - lx * wt, top, p.z - lz * wt];
     const A0 = [p.x + lx * wb, gy, p.z + lz * wb], B0 = [p.x - lx * wb, gy, p.z - lz * wb];
-    const th = h > 12 ? 0.22 : 0.16;
+    const th = 0.16 + Math.min(0.5, h * 0.004);
     mem.push([...A0, ...A, th], [...B0, ...B, th], [...A, ...B, 0.12]);
     mem.push([p.x, top, p.z, p.x - U[i].x * 0.3, p.y - U[i].y * 0.3, p.z - U[i].z * 0.3, 0.12]);
-    const lv = Math.max(1, Math.round(h / 2.4));
+    const lv = Math.max(1, Math.min(150, Math.round(h / (2.4 + h * 0.01))));
     const at = (P0, P1, f) => [P0[0] + (P1[0] - P0[0]) * f, P0[1] + (P1[1] - P0[1]) * f, P0[2] + (P1[2] - P0[2]) * f];
     for (let k = 0; k < lv; k++) {
       const f0 = k / lv, f1 = (k + 1) / lv;
