@@ -161,7 +161,7 @@ deco.push(sign('PARKFORGE  CRAZY COASTERS', new THREE.Vector3(roadX, 28, 8), [40
 const spawn = `<Item class="SpawnLocation" referent="${nid()}"><Properties><string name="Name">Spawn</string><bool name="Anchored">true</bool>${cframe(new THREE.Vector3(roadX, 0.6, 30), IDX, IDY, IDZ)}<Vector3 name="size"><X>16</X><Y>1</Y><Z>16</Z></Vector3><Color3uint8 name="Color3uint8">${col(0x35b6ff)}</Color3uint8><bool name="Neutral">true</bool><int name="Duration">0</int></Properties></Item>`;
 // 산(큰 공)과 나무
 let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
-for (let k = 0; k < 18; k++) { const a = (k / 18) * Math.PI * 2 + rnd() * 0.2, r = 520 + rnd() * 400, d = 360 + rnd() * 520; deco.push(part({ name: 'Hill', pos: new THREE.Vector3(C0.x + Math.cos(a) * r, d * 0.12, C0.z + Math.sin(a) * r), size: [d, d * 0.8, d], color: [0x6aa957, 0x5c9a4c, 0x7bb360][k % 3], mat: 'grass', shape: 0 })); }
+for (let k = 0; k < 18; k++) { const a = (k / 18) * Math.PI * 2 + rnd() * 0.2, r = 950 + rnd() * 450, d = 300 + rnd() * 380; deco.push(part({ name: 'Hill', pos: new THREE.Vector3(C0.x + Math.cos(a) * r, d * 0.12, C0.z + Math.sin(a) * r), size: [d, d * 0.8, d], color: [0x6aa957, 0x5c9a4c, 0x7bb360][k % 3], mat: 'grass', shape: 0 })); }
 for (let k = 0; k < 130; k++) {
   const x = rnd() * 288, z = rnd() * 288; if (Math.abs(x - roadX) < 20) continue; if (world.some((c) => Math.hypot(x - c.station.x, z - c.station.z) < 70)) continue;
   const h = 10 + rnd() * 10;

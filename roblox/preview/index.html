@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>preview</title>
+<style>html,body{margin:0;background:#9fd3f0;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script></head>
+<body><script type="module">
+import * as THREE from 'three';
+const W = 1920, H = 1080;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.setPixelRatio(1); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xcfe3f5, 700, 4200);
+// 하늘 돔
+const sky = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: new THREE.Color(0x3d86d6) }, hor: { value: new THREE.Color(0xcfe3f5) } },
+  vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 hor; varying vec3 p; void main(){ float h = clamp(normalize(p).y, 0.0, 1.0); gl_FragColor = vec4(mix(hor, top, pow(h, 0.6)), 1.0);\n#include <colorspace_fragment>\n}' }));
+scene.add(sky);
+scene.add(new THREE.HemisphereLight(0xdff1ff, 0x6c8a55, 1.1));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.6); sun.position.set(500, 700, -300); sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096); const sc = sun.shadow.camera; sc.left = -450; sc.right = 450; sc.top = 450; sc.bottom = -450; sc.near = 10; sc.far = 3000;
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.6; sun.target.position.set(150, 0, 140); scene.add(sun, sun.target);
+
+const parts = await (await fetch('./parts.json')).json();
+const MATR = { 288: { e: 1 }, 1088: { m: 0.6, r: 0.4 }, 1280: { r: 1 }, 816: { r: 0.9 }, 512: { r: 0.9 } };
+const groups = new Map();
+for (const p of parts) { const key = p[17] + '|' + p[18] + '|' + p[16] + '|' + (p[0] === 'Ground' ? 'g' : ''); (groups.get(key) || groups.set(key, []).get(key)).push(p); }
+const geo = { 1: new THREE.BoxGeometry(1, 1, 1), 0: new THREE.SphereGeometry(0.5, 20, 14), 2: new THREE.CylinderGeometry(0.5, 0.5, 1, 14).rotateZ(Math.PI / 2) };
+const M = new THREE.Matrix4();
+for (const [key, list] of groups) {
+  const [mat, shape, color] = key.split('|'); const mm = MATR[mat] || {};
+  const material = new THREE.MeshStandardMaterial({ color: +color, roughness: mm.r ?? 0.55, metalness: mm.m ?? 0, emissive: mm.e ? +color : 0, emissiveIntensity: mm.e ? 1.2 : 0 });
+  const im = new THREE.InstancedMesh(geo[shape] || geo[1], material, list.length);
+  list.forEach((p, i) => { const sx = p[13], sy = p[14], sz = p[15];
+    M.set(p[4] * sx, p[5] * sy, p[6] * sz, p[1], p[7] * sx, p[8] * sy, p[9] * sz, p[2], p[10] * sx, p[11] * sy, p[12] * sz, p[3], 0, 0, 0, 1); im.setMatrixAt(i, M); });
+  im.castShadow = list[0][0] !== 'Ground'; im.receiveShadow = true; scene.add(im);
+}
+// 열차(런타임에 만들어지는 부분을 근사): 분홍 대신 실제 색(빨강/파랑) 차체와 좌석
+function car(cf, color) { const g = new THREE.Group(); const mk = (s, c, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(...s), new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: 0.4 })); m.position.set(x, y, z); m.castShadow = true; g.add(m); };
+  mk([8, 1, 11], color, 0, 0, 0); mk([3.4, 0.8, 3], 0x23262e, -2.1, 1, -2.6); mk([3.4, 0.8, 3], 0x23262e, 2.1, 1, -2.6); mk([3.4, 0.8, 3], 0x23262e, -2.1, 1, 2.6); mk([3.4, 0.8, 3], 0x23262e, 2.1, 1, 2.6);
+  for (const x of [-2.1, 2.1]) for (const z of [-2.6, 2.6]) mk([3.4, 3.2, 0.6], 0x23262e, x, 2.6, z + 1.5);
+  mk([8, 0.45, 0.45], 0xf2c230, 0, 2.7, -3.6); g.applyMatrix4(cf); scene.add(g); return g; }
+window.car = car; window.scene = scene; window.THREE = THREE;
+const cam = new THREE.PerspectiveCamera(60, W / H, 1, 9000); window.cam = cam;
+window.shot = (px, py, pz, tx, ty, tz, fov) => { cam.position.set(px, py, pz); cam.lookAt(tx, ty, tz); cam.fov = fov || 60; cam.updateProjectionMatrix(); r.render(scene, cam); };
+window.ready = true; shot(144, 14, 60, 190, 200, 160, 70);
+</script></body></html>
