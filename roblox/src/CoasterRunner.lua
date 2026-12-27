@@ -3,6 +3,7 @@
 -- 승강장에서 열차 좌석에 앉으면(좌석에 닿으면 자동 착석) 잠시 뒤 출발합니다.
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local DATA = require(script.Parent:WaitForChild("CoasterData"))
 
@@ -10,6 +11,7 @@ local CARS = 2            -- 열차당 차량 수
 local CAR_GAP = 13        -- 차량 사이 간격(스터드)
 local BOARD_WAIT = 8      -- 첫 승객이 앉은 뒤 출발까지 기다리는 시간(초)
 local MAX_WAIT = 40       -- 아무도 없어도 이 시간이 지나면 빈 열차는 대기 유지
+local MIN_SCALE, MAX_SCALE = 0.3, 2.0 -- 출발 전에 고를 수 있는 속도 배율 범위
 
 local function vec(a, i)
 	local b = (i - 1) * 3
@@ -107,6 +109,24 @@ local folder = Instance.new("Folder")
 folder.Name = "Trains"
 folder.Parent = workspace
 
+-- 출발 전 속도 조절: 승객이 보낸 배율을 검사해서 적용한다
+local remote = Instance.new("RemoteEvent")
+remote.Name = "SetRideSpeed"
+remote.Parent = ReplicatedStorage
+local control = {} -- 코스터 이름 -> { scale = 배율, state = "wait" | "run" }
+
+remote.OnServerEvent:Connect(function(player, name, value)
+	local ctl = type(name) == "string" and control[name]
+	if not ctl or ctl.state ~= "wait" then return end
+	if type(value) ~= "number" or value ~= value then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seat = hum and hum.SeatPart
+	if not (seat and seat.Parent and seat.Parent.Name:sub(1, #name + 4) == name .. "_Car") then return end -- 이 열차에 앉은 사람만
+	ctl.scale = math.clamp(math.floor(value * 20 + 0.5) / 20, MIN_SCALE, MAX_SCALE)
+	folder:SetAttribute(name .. "_Scale", ctl.scale)
+end)
+
 local COLORS = { Color3.fromRGB(224, 51, 46), Color3.fromRGB(47, 127, 208) }
 
 for ci, c in ipairs(DATA) do
@@ -121,6 +141,11 @@ for ci, c in ipairs(DATA) do
 		end
 	end
 
+	local ctl = { scale = 1, state = "wait" }
+	control[c.name] = ctl
+	folder:SetAttribute(c.name .. "_Scale", 1)
+	folder:SetAttribute(c.name .. "_State", "wait")
+	folder:SetAttribute(c.name .. "_Depart", -1)
 	local sampleStep = c.stepMeters * 3 -- 샘플 간격(스터드)
 	local gapSamples = CAR_GAP / sampleStep
 	local riding = false
@@ -162,22 +187,27 @@ for ci, c in ipairs(DATA) do
 				waited = waited + 0.25
 				if #occupants() > 0 then
 					firstSeated = firstSeated or waited
+					folder:SetAttribute(c.name .. "_Depart", math.max(0, math.ceil(BOARD_WAIT - (waited - firstSeated))))
 					if waited - firstSeated >= BOARD_WAIT then break end
 				else
 					firstSeated = nil
+					folder:SetAttribute(c.name .. "_Depart", -1)
 				end
 				if waited > MAX_WAIT then waited = 0 end
 			end
 			-- 운행
 			riding = true
 			c.state = "run"
+			ctl.state = "run"
+			folder:SetAttribute(c.name .. "_State", "run")
 			lockRiders(true)
-			local total = c.Tm[#c.Tm]
+			local scale = ctl.scale -- 출발 순간 확정 (운행 중에는 바꿀 수 없음)
+			local total = c.Tm[#c.Tm] / scale
 			local t0 = os.clock()
 			while true do
 				local t = os.clock() - t0
 				if t >= total then break end
-				place(indexAtTime(c, t))
+				place(indexAtTime(c, t * scale))
 				RunService.Heartbeat:Wait()
 			end
 			place(0)
@@ -189,6 +219,11 @@ for ci, c in ipairs(DATA) do
 			end
 			riding = false
 			c.state = "wait"
+			ctl.state = "wait"
+			ctl.scale = 1
+			folder:SetAttribute(c.name .. "_Scale", 1)
+			folder:SetAttribute(c.name .. "_State", "wait")
+			folder:SetAttribute(c.name .. "_Depart", -1)
 			task.wait(4)
 		end
 	end)

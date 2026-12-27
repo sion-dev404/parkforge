@@ -20,6 +20,7 @@ return {
 -- 승강장에서 열차 좌석에 앉으면(좌석에 닿으면 자동 착석) 잠시 뒤 출발합니다.
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local DATA = require(script.Parent:WaitForChild("CoasterData"))
 
@@ -27,6 +28,7 @@ local CARS = 2            -- 열차당 차량 수
 local CAR_GAP = 13        -- 차량 사이 간격(스터드)
 local BOARD_WAIT = 8      -- 첫 승객이 앉은 뒤 출발까지 기다리는 시간(초)
 local MAX_WAIT = 40       -- 아무도 없어도 이 시간이 지나면 빈 열차는 대기 유지
+local MIN_SCALE, MAX_SCALE = 0.3, 2.0 -- 출발 전에 고를 수 있는 속도 배율 범위
 
 local function vec(a, i)
 	local b = (i - 1) * 3
@@ -124,6 +126,24 @@ local folder = Instance.new("Folder")
 folder.Name = "Trains"
 folder.Parent = workspace
 
+-- 출발 전 속도 조절: 승객이 보낸 배율을 검사해서 적용한다
+local remote = Instance.new("RemoteEvent")
+remote.Name = "SetRideSpeed"
+remote.Parent = ReplicatedStorage
+local control = {} -- 코스터 이름 -> { scale = 배율, state = "wait" | "run" }
+
+remote.OnServerEvent:Connect(function(player, name, value)
+	local ctl = type(name) == "string" and control[name]
+	if not ctl or ctl.state ~= "wait" then return end
+	if type(value) ~= "number" or value ~= value then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seat = hum and hum.SeatPart
+	if not (seat and seat.Parent and seat.Parent.Name:sub(1, #name + 4) == name .. "_Car") then return end -- 이 열차에 앉은 사람만
+	ctl.scale = math.clamp(math.floor(value * 20 + 0.5) / 20, MIN_SCALE, MAX_SCALE)
+	folder:SetAttribute(name .. "_Scale", ctl.scale)
+end)
+
 local COLORS = { Color3.fromRGB(224, 51, 46), Color3.fromRGB(47, 127, 208) }
 
 for ci, c in ipairs(DATA) do
@@ -138,6 +158,11 @@ for ci, c in ipairs(DATA) do
 		end
 	end
 
+	local ctl = { scale = 1, state = "wait" }
+	control[c.name] = ctl
+	folder:SetAttribute(c.name .. "_Scale", 1)
+	folder:SetAttribute(c.name .. "_State", "wait")
+	folder:SetAttribute(c.name .. "_Depart", -1)
 	local sampleStep = c.stepMeters * 3 -- 샘플 간격(스터드)
 	local gapSamples = CAR_GAP / sampleStep
 	local riding = false
@@ -179,22 +204,27 @@ for ci, c in ipairs(DATA) do
 				waited = waited + 0.25
 				if #occupants() > 0 then
 					firstSeated = firstSeated or waited
+					folder:SetAttribute(c.name .. "_Depart", math.max(0, math.ceil(BOARD_WAIT - (waited - firstSeated))))
 					if waited - firstSeated >= BOARD_WAIT then break end
 				else
 					firstSeated = nil
+					folder:SetAttribute(c.name .. "_Depart", -1)
 				end
 				if waited > MAX_WAIT then waited = 0 end
 			end
 			-- 운행
 			riding = true
 			c.state = "run"
+			ctl.state = "run"
+			folder:SetAttribute(c.name .. "_State", "run")
 			lockRiders(true)
-			local total = c.Tm[#c.Tm]
+			local scale = ctl.scale -- 출발 순간 확정 (운행 중에는 바꿀 수 없음)
+			local total = c.Tm[#c.Tm] / scale
 			local t0 = os.clock()
 			while true do
 				local t = os.clock() - t0
 				if t >= total then break end
-				place(indexAtTime(c, t))
+				place(indexAtTime(c, t * scale))
 				RunService.Heartbeat:Wait()
 			end
 			place(0)
@@ -206,6 +236,11 @@ for ci, c in ipairs(DATA) do
 			end
 			riding = false
 			c.state = "wait"
+			ctl.state = "wait"
+			ctl.scale = 1
+			folder:SetAttribute(c.name .. "_Scale", 1)
+			folder:SetAttribute(c.name .. "_State", "wait")
+			folder:SetAttribute(c.name .. "_Depart", -1)
 			task.wait(4)
 		end
 	end)
@@ -213,9 +248,12 @@ end
 
 print("[ParkForge] 미친 롤러코스터 " .. #DATA .. "대 준비 완료. 승강장에서 열차 좌석에 앉아 보세요.")
 ]]></ProtectedString></Properties></Item></Item>
-<Item class="StarterPlayer" referent="RBX6286"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX6287"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX6288"><Properties><string name="Name">Speedometer</string><ProtectedString name="Source"><![CDATA[-- 속도계 (StarterPlayerScripts): 열차에 앉아 있는 동안 속도와 높이를 표시합니다.
+<Item class="StarterPlayer" referent="RBX6286"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX6287"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX6288"><Properties><string name="Name">Speedometer</string><ProtectedString name="Source"><![CDATA[-- 열차 HUD (StarterPlayerScripts)
+--  * 승강장에서 앉아 대기 중: 출발 카운트다운 + 속도 배율 조절 패널
+--  * 운행 중: 속도(km/h)와 높이(m) 표시
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
 local gui = Instance.new("ScreenGui")
@@ -223,9 +261,16 @@ gui.Name = "RideHud"
 gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
+local function round(parent, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = parent
+end
+
+-- 운행 중 표시
 local label = Instance.new("TextLabel")
-label.Size = UDim2.new(0, 260, 0, 64)
-label.Position = UDim2.new(0.5, -130, 0, 16)
+label.Size = UDim2.new(0, 280, 0, 56)
+label.Position = UDim2.new(0.5, -140, 0, 16)
 label.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 label.BackgroundTransparency = 0.15
 label.TextColor3 = Color3.fromRGB(30, 40, 50)
@@ -233,16 +278,103 @@ label.Font = Enum.Font.GothamBold
 label.TextSize = 22
 label.Visible = false
 label.Parent = gui
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = label
+round(label, 10)
+
+-- 출발 전 속도 조절 패널
+local panel = Instance.new("Frame")
+panel.Size = UDim2.new(0, 360, 0, 168)
+panel.Position = UDim2.new(0.5, -180, 1, -200)
+panel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+panel.BackgroundTransparency = 0.05
+panel.Visible = false
+panel.Parent = gui
+round(panel, 12)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -20, 0, 26)
+title.Position = UDim2.new(0, 10, 0, 8)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(30, 40, 50)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = panel
+
+local value = Instance.new("TextLabel")
+value.Size = UDim2.new(1, -20, 0, 40)
+value.Position = UDim2.new(0, 10, 0, 36)
+value.BackgroundTransparency = 1
+value.TextColor3 = Color3.fromRGB(27, 110, 194)
+value.Font = Enum.Font.GothamBold
+value.TextSize = 30
+value.Parent = panel
+
+local sub = Instance.new("TextLabel")
+sub.Size = UDim2.new(1, -20, 0, 20)
+sub.Position = UDim2.new(0, 10, 0, 76)
+sub.BackgroundTransparency = 1
+sub.TextColor3 = Color3.fromRGB(90, 100, 110)
+sub.Font = Enum.Font.Gotham
+sub.TextSize = 14
+sub.Parent = panel
+
+local currentName, currentScale = nil, 1
+local remote = ReplicatedStorage:WaitForChild("SetRideSpeed", 30)
+
+local function send(scale)
+	if remote and currentName then remote:FireServer(currentName, scale) end
+end
+
+local function button(text, x, w, onClick)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, w, 0, 36)
+	b.Position = UDim2.new(0, x, 0, 112)
+	b.BackgroundColor3 = Color3.fromRGB(238, 243, 240)
+	b.TextColor3 = Color3.fromRGB(30, 40, 50)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 16
+	b.Text = text
+	b.AutoButtonColor = true
+	b.Parent = panel
+	round(b, 8)
+	b.MouseButton1Click:Connect(onClick)
+	return b
+end
+
+button("−", 10, 44, function() send(currentScale - 0.1) end)
+button("+", 306, 44, function() send(currentScale + 0.1) end)
+local presets = { 0.5, 0.75, 1, 1.5, 2 }
+for i, p in ipairs(presets) do
+	button(math.floor(p * 100) .. "%", 60 + (i - 1) * 49, 46, function() send(p) end)
+end
 
 local lastPos, lastT
 RunService.RenderStepped:Connect(function()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local seat = hum and hum.SeatPart
-	if seat and seat:IsA("Seat") and seat.Parent and seat.Parent.Name:find("_Car") then
+	local name = seat and seat:IsA("Seat") and seat.Parent and seat.Parent.Name:match("^(.-)_Car")
+	local trains = workspace:FindFirstChild("Trains")
+	if not (name and trains) then
+		label.Visible = false
+		panel.Visible = false
+		lastPos, lastT = nil, nil
+		currentName = nil
+		return
+	end
+	currentName = name
+	local state = trains:GetAttribute(name .. "_State")
+	if state == "wait" then
+		currentScale = trains:GetAttribute(name .. "_Scale") or 1
+		local depart = trains:GetAttribute(name .. "_Depart") or -1
+		title.Text = name .. " — 출발 준비"
+		value.Text = "속도 " .. math.floor(currentScale * 100 + 0.5) .. "%"
+		sub.Text = depart >= 0 and ("출발까지 " .. depart .. "초 · 앉은 사람 누구나 조절 가능") or "승객을 기다리는 중"
+		panel.Visible = true
+		label.Visible = false
+		lastPos, lastT = nil, nil
+	else
+		panel.Visible = false
 		local pos = seat.Position
 		local now = os.clock()
 		if lastPos and lastT and now > lastT then
@@ -252,9 +384,6 @@ RunService.RenderStepped:Connect(function()
 			label.Visible = true
 		end
 		lastPos, lastT = pos, now
-	else
-		label.Visible = false
-		lastPos, lastT = nil, nil
 	end
 end)
 ]]></ProtectedString></Properties></Item></Item></Item>
