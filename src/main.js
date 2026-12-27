@@ -127,6 +127,10 @@ function buildItems() {
     const st = game.stats;
     box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', {}, t('top.ticket')), h('b', { id: 'tick-v' }, fmt(game.ticket))),
       h('input', { type: 'range', min: 0, max: 2000, step: 5, value: game.ticket, oninput: (e) => { game.ticket = +e.target.value; $('#tick-v').textContent = fmt(game.ticket); } })));
+    box.append(h('div', { class: 'card' }, h('b', {}, t('price.bulk')),
+      h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px' } }, ...[['×1.5', () => game.bulkPrice('mul', 1.5)], ['×2', () => game.bulkPrice('mul', 2)], ['×5', () => game.bulkPrice('mul', 5)], [t('price.max'), () => game.bulkPrice('max')], [t('price.reset'), () => game.bulkPrice('reset')]].map(([l, f]) => h('button', { class: 'btn', style: { padding: '6px 10px' }, onclick: () => { f(); sfx('ok'); buildItems(); } }, l))),
+      h('div', { class: 'row' }, h('span', {}, t('price.illusion')), h('button', { class: 'btn' + (game.bargainAll ? ' pri' : ''), onclick: () => { game.bargainAll = !game.bargainAll; buildItems(); } }, game.bargainAll ? t('set.on') : t('set.off'))),
+      h('small', { style: { color: 'var(--sub)', maxWidth: '240px' } }, t('price.illusion.desc'))));
     box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
   } else {
     const cat = CATEGORIES.find((c) => c.id === state.tab);
@@ -189,7 +193,7 @@ function renderInfo(o, soft) {
   ui.side.append(h('h3', {}, name, h('button', { class: 'x', onclick: () => { game.selected = null; onSelect(null); } }, '×')));
   const dyn = h('div', { id: 'info-dyn' }); ui.side.append(dyn); fillDyn(dyn, o);
   if (o.kind === 'ride' || o.kind === 'shop') {
-    const max = CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30));
+    const max = Math.max(game.priceCap(o), o.price);
     ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, step: max > 200 ? 10 : 1, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
   }
   if (o.hgt) ui.side.append(h('div', { class: 'field' }, h('label', {}, t('info.height') + ': ', h('b', { id: 'hv' }, o.hgt + ' m')),

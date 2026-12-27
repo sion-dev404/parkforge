@@ -41,7 +41,7 @@ export class Game {
     this.keys = {};
     this.tool = null;
     this.rot = 0;
-    this.brush = 1; this.placeH = 120; this.maxGuests = 1500; this.flyers = []; this.pathStyle = 1; this.pathWidth = 1; this.lastPathTile = null;
+    this.brush = 1; this.placeH = 120; this.maxGuests = 1500; this.flyers = []; this.pathStyle = 1; this.pathWidth = 1; this.lastPathTile = null; this.bargainAll = false;
     this.time = 0;
     this.objs = new Map();
     this.initTerrain(); buildBackdrop(this.scene);
@@ -265,6 +265,22 @@ export class Game {
     if (broke) this.cb.toast?.(t('build.nomoney'));
     this.cb.toast?.(linked ? t('toast.autopath', { n: linked }) : t('toast.autopath0'));
     return { linked, tiles, skipped };
+  }
+  priceCap(o) { return this.bargainAll ? 9999 : (CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30))); }
+  defaultPrice(o) { return o.type === 'coaster' ? Math.max(2, Math.round(1 + o.exc * 0.55)) : (CAT[o.type]?.price ?? 0); }
+  // 모든 시설과 입장료 가격을 한꺼번에 조정: mult(배수) 또는 mode('max'|'reset')
+  bulkPrice(mode, mult = 1) {
+    let n = 0;
+    for (const o of this.objs.values()) {
+      if (o.kind !== 'ride' && o.kind !== 'shop') continue;
+      if (o.type === 'toilet') continue;
+      const cap = this.priceCap(o); let p;
+      if (mode === 'max') p = cap; else if (mode === 'reset') p = this.defaultPrice(o); else p = Math.min(cap, Math.max(o.price + 1, Math.round(o.price * mult)));
+      if (p !== o.price) { o.price = p; n++; }
+    }
+    if (mode === 'max') this.ticket = 2000; else if (mode === 'reset') this.ticket = 8; else this.ticket = Math.min(2000, Math.max(this.ticket + 1, Math.round(this.ticket * mult)));
+    this.changed(); this.cb.toast?.(t('toast.priced', { n })); this.cb.hud?.();
+    return n;
   }
   launchGuest(o, g) {
     const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
@@ -498,7 +514,7 @@ export class Game {
     if (why && !g.thoughtT) { g.thought = t('thought.' + why); g.thoughtT = 4; }
     const r = Math.random();
     if (r < 0.72) {
-      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= (o.bargain ? 5 : o.price) && o.queue.length < o.cap * 2 && (o.bargain ? 0 : o.price) <= 2.5 + o.exc * 1.25);
+      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= ((o.bargain || this.bargainAll) ? 5 : o.price) && o.queue.length < o.cap * 2 && ((o.bargain || this.bargainAll) ? 0 : o.price) <= 2.5 + o.exc * 1.25);
       if (rides.length) {
         const w = rides.map((o) => Math.max(0.2, o.exc * (1.3 - Math.abs(o.int - g.fav) / 9)) / (1 + o.queue.length * 0.12));
         let s = w.reduce((a, b) => a + b, 0) * Math.random(), pick = rides[0];
@@ -514,8 +530,8 @@ export class Game {
   arrive(g, o) {
     if (o.kind === 'ride') {
       if (!o.open || o.broken || o.queue.length >= o.cap * 2.5) { g.goal = null; return; }
-      if ((o.bargain ? 0 : o.price) > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
-      if (g.money < (o.bargain ? 5 : o.price)) { g.goal = null; return; }
+      if (((o.bargain || this.bargainAll) ? 0 : o.price) > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
+      if (g.money < ((o.bargain || this.bargainAll) ? 5 : o.price)) { g.goal = null; return; }
       if (o.int > g.tol + 1.5 && Math.random() < 0.7) { g.goal = null; g.happy -= 1; return; }
       g.state = 'queue'; g.wait = 0; g.qobj = o; o.queue.push(g);
     } else if (o.kind === 'shop') {
@@ -526,7 +542,7 @@ export class Game {
       if (gv.thirst) g.thirst = Math.min(100, g.thirst + gv.thirst);
       if (gv.toilet) g.toilet = 100;
       if (gv.happy) g.happy = Math.min(100, g.happy + gv.happy);
-      if (o.price > 8) g.happy -= 2;
+      if (o.price > 8 && !this.bargainAll) g.happy -= 2;
       if (gv.hunger || gv.thirst) this.litter += 0.35;
       g.state = 'busy'; g.timer = 2.2; g.hide = true;
     }
@@ -595,9 +611,9 @@ export class Game {
       if (o.timer <= 0) {
         const take = o.queue.splice(0, o.cap);
         for (const g of take) {
-          if (g.money < (o.bargain ? 5 : o.price)) { g.state = 'walk'; continue; }
-          const fare = o.bargain ? Math.min(o.price, g.money) : o.price;
-          g.money -= fare; this.earn(fare); o.revenue += fare; if (o.bargain) g.happy = Math.min(100, g.happy + 4); g.state = 'riding'; g.rides++; o.riders++; o.riding.push(g);
+          if (g.money < ((o.bargain || this.bargainAll) ? 5 : o.price)) { g.state = 'walk'; continue; }
+          const fare = (o.bargain || this.bargainAll) ? Math.min(o.price, g.money) : o.price;
+          g.money -= fare; this.earn(fare); o.revenue += fare; if ((o.bargain || this.bargainAll)) g.happy = Math.min(100, g.happy + 4); g.state = 'riding'; g.rides++; o.riders++; o.riding.push(g);
         }
         if (!o.riding.length) { o.state = 'idle'; return; }
         o.state = 'run'; o.timer = o.dur; o.runT = 0;
@@ -664,7 +680,7 @@ export class Game {
     st.rating += (target - st.rating) * 0.08;
     const cap = Math.min(this.maxGuests, 8 + appeal * 6);
     if (this.guests.length < cap && appeal > 0 && this.objs.size > 1) {
-      const priceF = clamp(1.5 - this.ticket / (8 + appeal * 1.4), 0.05, 1.3);
+      const priceF = this.bargainAll ? 1.2 : clamp(1.5 - this.ticket / (8 + appeal * 1.4), 0.05, 1.3);
       const rate = 0.022 * Math.pow(appeal, 0.85) * (0.4 + st.rating / 70) * priceF * this.spawnMult;
       let n = Math.floor(rate); if (Math.random() < rate - n) n++;
       for (let i = 0; i < n && this.guests.length < cap; i++) { this.guests.push(this.spawnGuest()); st.totalGuests++; this.earn(this.ticket); }
@@ -1053,12 +1069,12 @@ export class Game {
     }
     let hs = ''; for (let i = 0; i < this.heights.length; i++) hs += String.fromCharCode(48 + this.heights[i]);
     let ps = ''; for (let i = 0; i < this.path.length; i++) ps += String(this.path[i] || 0);
-    return { v: SAVE_VERSION, name: this.parkName, mode: this.mode, cash: this.cash, day: this.day, tod: this.tod, ticket: this.ticket, staff: this.staff,
+    return { v: SAVE_VERSION, name: this.parkName, mode: this.mode, cash: this.cash, day: this.day, tod: this.tod, ticket: this.ticket, bargainAll: this.bargainAll, staff: this.staff,
       stats: { income: this.stats.income, expense: this.stats.expense, totalGuests: this.stats.totalGuests, rating: this.stats.rating }, goalDone: this.goalDone, litter: this.litter, hs, ps, objs, coasters, cam: this.cam, saved: Date.now() };
   }
   load(d) {
     this.newGame({ mode: d.mode, name: d.name, startCash: d.cash, spawnMult: this.spawnMult }, true);
-    this.cash = d.cash; this.day = d.day || 1; this.tod = d.tod ?? 0.1; this.ticket = d.ticket ?? 8; this.staff = d.staff || { jan: 0, mech: 0 };
+    this.cash = d.cash; this.bargainAll = !!d.bargainAll; this.day = d.day || 1; this.tod = d.tod ?? 0.1; this.ticket = d.ticket ?? 8; this.staff = d.staff || { jan: 0, mech: 0 };
     Object.assign(this.stats, d.stats || {}); this.goalDone = d.goalDone || {}; this.litter = d.litter || 0;
     for (let i = 0; i < this.heights.length && i < d.hs.length; i++) this.heights[i] = clamp(d.hs.charCodeAt(i) - 48, 0, MAXH);
     for (let i = 0; i < this.path.length; i++) this.path[i] = Math.min(5, +d.ps[i] || 0);
