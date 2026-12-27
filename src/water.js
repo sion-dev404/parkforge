@@ -1,6 +1,7 @@
 // 워터파크 모델: 초고층 슬라이드 탑, 메가 오브, 파도 풀, 스플래시 존, 야자수, 파라솔 (오리지널)
 import * as THREE from 'three';
 import { mat } from './models.js';
+import { BallTrack, Arena } from './physics.js';
 
 const gc = new Map();
 const G = (k, f) => { if (!gc.has(k)) gc.set(k, f()); return gc.get(k); };
@@ -79,18 +80,24 @@ export function buildWater(type, opts = {}) {
       A(Gp, sph(0.7), 0xfff2b8, 0, H + 4.2, 0, { m: GLOW }); A(Gp, box(0.1, 3, 0.1), DARK, 0, H + 5.5, 0); A(Gp, box(1.6, 0.8, 0.06), 0xf2a900, 0.8, H + 6.5, 0);
       // 입구 부스
       A(Gp, box(3.4, 1.8, 1.4), CREAM, 0, 1.4, 4.1); A(Gp, box(3.8, 0.3, 1.8), 0x2e86ab, 0, 2.4, 4.1);
-      // 튜브 탑승자
+      // 튜브 탑승자 (물리: 중력·원심력·충돌)
+      const tracks = slides.map((c) => new BallTrack(c, { R: 3.4, halfW: 0.95, r: 0.6, count: 2, drag: 0.006, k: 0.62, stagger: 3.2, vary: 0.2 }));
       const riders = [];
       for (let i = 0; i < 6; i++) {
         const r = new THREE.Group(); A(r, G('tor', () => new THREE.TorusGeometry(0.6, 0.2, 4, 8)), PAL[i], 0, 0, 0, { rx: Math.PI / 2 });
         A(r, box(0.4, 0.5, 0.3), PAL[(i + 3) % 8], 0, 0.3, 0); A(r, sph(0.18), 0xf1c9a5, 0, 0.7, 0); Gp.add(r); r.visible = false; riders.push(r);
       }
-      const tmp = new THREE.Vector3(), tg = new THREE.Vector3();
+      const tmp = new THREE.Vector3(), tg = new THREE.Vector3(); let lastT = null;
       update = (t, run) => {
-        riders.forEach((r, i) => {
-          r.visible = run; if (!run) return;
-          const c = slides[i % 3]; const sp = 0.045 + 14 / (H + 60) * 0.06; const u = (t * sp + i * 0.37) % 1;
-          c.getPointAt(u, tmp); c.getTangentAt(u, tg); r.position.copy(tmp); r.position.y += 0.15; r.rotation.y = Math.atan2(tg.x, tg.z);
+        const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
+        tracks.forEach((tr, k) => {
+          tr.step(dt, run);
+          tr.balls.forEach((b, j) => {
+            const r = riders[k * 2 + j]; r.visible = run && b.state !== 'wait'; if (!r.visible) return;
+            const u = Math.min(1, b.s / tr.len); tr.curve.getPointAt(u, tmp); tr.curve.getTangentAt(u, tg);
+            const rl = Math.hypot(tmp.x, tmp.z) || 1; r.position.set(tmp.x + tmp.x / rl * b.l, tmp.y + 0.2, tmp.z + tmp.z / rl * b.l);
+            r.rotation.y = Math.atan2(tg.x, tg.z); r.scale.setScalar(b.bump > 0 ? 1.12 : 1); if (b.bump > 0) b.bump -= dt * 4;
+          });
         });
       };
       break;
@@ -122,20 +129,30 @@ export function buildWater(type, opts = {}) {
       A(Gp, sph(2.8), 0xbfe9ff, 0, H + 3.4, 0, { m: { transparent: true, opacity: 0.55, emissive: 0x6bd0ff, emissiveIntensity: 0.6 } });
       A(Gp, sph(1.2), 0xfff2b8, 0, H + 3.4, 0, { m: GLOW });
       A(Gp, box(3.8, 1.8, 1.4), CREAM, 0, 1.4, 5.0); A(Gp, box(4.2, 0.3, 1.8), 0xe4572e, 0, 2.4, 5.0);
-      // 구슬
-      const orb = new THREE.Group(); Gp.add(orb);
-      const shell = new THREE.Group(); orb.add(shell);
-      A(shell, G('orbI', () => new THREE.IcosahedronGeometry(1.5, 1)), 0xcfeeff, 0, 0, 0, { m: { transparent: true, opacity: 0.32, roughness: 0.1, metalness: 0.3 }, noShadow: true });
-      A(shell, G('orbW', () => new THREE.IcosahedronGeometry(1.52, 1)), 0xffffff, 0, 0, 0, { material: new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.55 }), noShadow: true });
-      for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; A(orb, box(0.45, 0.55, 0.35), PAL[i], Math.cos(a) * 0.55, -0.55, Math.sin(a) * 0.55, { ry: -a }); A(orb, sph(0.2), 0xf1c9a5, Math.cos(a) * 0.55, -0.1, Math.sin(a) * 0.55); }
-      A(orb, cyl(0.9, 0.9, 0.1, 8), DARK, 0, -0.9, 0);
-      const pt = new THREE.Vector3(), tn = new THREE.Vector3(), q = new THREE.Quaternion(), ax = new THREE.Vector3(), len = hx.curve.getLength();
+      // 구슬 3개: 실제 물리(중력·구름·원심력·충돌)
+      const tr = new BallTrack(hx.curve, { R: 4.6, halfW: W, r: 1.5, count: 3, drag: 0.0042, k: 0.7, stagger: 5, vary: 0.18 });
+      const tints = [0xcfeeff, 0xffe0c8, 0xe0ffd0];
+      const orbs = [];
+      for (let b = 0; b < 3; b++) {
+        const orb = new THREE.Group(); Gp.add(orb); const shell = new THREE.Group(); orb.add(shell);
+        A(shell, G('orbI', () => new THREE.IcosahedronGeometry(1.5, 1)), tints[b], 0, 0, 0, { m: { transparent: true, opacity: 0.32, roughness: 0.1, metalness: 0.3 }, noShadow: true });
+        A(shell, G('orbW', () => new THREE.IcosahedronGeometry(1.52, 1)), 0xffffff, 0, 0, 0, { material: new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.55 }), noShadow: true });
+        for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; A(orb, box(0.45, 0.55, 0.35), PAL[(i + b) % 8], Math.cos(a) * 0.55, -0.55, Math.sin(a) * 0.55, { ry: -a }); A(orb, sph(0.2), 0xf1c9a5, Math.cos(a) * 0.55, -0.1, Math.sin(a) * 0.55); }
+        A(orb, cyl(0.9, 0.9, 0.1, 8), DARK, 0, -0.9, 0);
+        orbs.push({ orb, shell });
+      }
+      const pt = new THREE.Vector3(), tn = new THREE.Vector3(), q = new THREE.Quaternion(), ax = new THREE.Vector3(); let lastT = null;
       update = (t, run) => {
-        const u = run ? (t * (0.03 + 6 / (H + 80) * 0.05)) % 1 : 0;
-        hx.curve.getPointAt(u, pt); hx.curve.getTangentAt(u, tn);
-        orb.position.set(pt.x, pt.y + 1.35, pt.z);
-        ax.set(-tn.z, 0, tn.x).normalize(); q.setFromAxisAngle(ax, -(len * u) / 1.5); shell.quaternion.copy(q);
-        orb.visible = true;
+        const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
+        tr.step(dt, run);
+        tr.balls.forEach((b, i) => {
+          const { orb, shell } = orbs[i]; const u = Math.min(1, b.s / tr.len);
+          hx.curve.getPointAt(u, pt); hx.curve.getTangentAt(u, tn);
+          const rl = Math.hypot(pt.x, pt.z) || 1;
+          orb.position.set(pt.x + pt.x / rl * b.l, pt.y + 1.35, pt.z + pt.z / rl * b.l);
+          ax.set(-tn.z, 0, tn.x).normalize(); q.setFromAxisAngle(ax, -b.roll); shell.quaternion.copy(q);
+          const sq = b.bump > 0 ? 1 + b.bump * 0.06 : 1; orb.scale.set(sq, 1 / sq, sq); if (b.bump > 0) b.bump -= dt * 4;
+        });
       };
       break;
     }
@@ -147,18 +164,26 @@ export function buildWater(type, opts = {}) {
       const pos = geo.attributes.position; const base = Float32Array.from(pos.array);
       A(Gp, box(11, 2.2, 1.2), 0x2e86ab, 0, 1.4, -5.4); for (let i = 0; i < 5; i++) A(Gp, box(11.04, 0.2, 1.24), i % 2 ? CREAM : GOLD, 0, 0.8 + i * 0.5, -5.4);
       A(Gp, box(11, 0.5, 2.6), 0xe8d4a0, 0, 0.55, 4.3, { rx: -0.12 });
-      const rings = [];
-      for (let i = 0; i < 7; i++) { const r = A(Gp, G('tor2', () => new THREE.TorusGeometry(0.5, 0.2, 4, 8)), PAL[i], -3.5 + (i % 4) * 2.4, 0.9, -2 + Math.floor(i / 4) * 3, { rx: Math.PI / 2 }); rings.push(r); }
-      const swim = [];
-      for (let i = 0; i < 9; i++) { const s = new THREE.Group(); A(s, sph(0.18), 0xf1c9a5, 0, 0, 0); A(s, box(0.4, 0.14, 0.3), PAL[i % 8], 0, -0.14, 0); Gp.add(s); swim.push(s); }
-      for (const [x, z] of [[-6.8, 4], [6.8, -2]]) { A(Gp, box(0.1, 2.8, 0.1), 0xd8d2c0, x, 1.4, z); wedgeRoof(Gp, 1.7, 0.7, 3.0, 0xe4572e, 0xfaf3df, 6); const w = Gp.children[Gp.children.length - 1]; for (let i = 0; i < 6; i++) { Gp.children[Gp.children.length - 1 - i].position.set(x, 3.0, z); } }
+      // 부유물·수영객: 실제 충돌 (원형 충돌, 벽 반사, 파도에 밀림)
+      const bodies = [], rings = [], swim = [];
+      for (let i = 0; i < 7; i++) { const m = A(Gp, G('tor2', () => new THREE.TorusGeometry(0.5, 0.2, 4, 8)), PAL[i], 0, 0.9, 0, { rx: Math.PI / 2 }); rings.push(m); bodies.push({ x: -3.5 + (i % 4) * 2.3, z: -2 + Math.floor(i / 4) * 3, r: 0.72, m: 1.6, drive: false, mesh: m, ring: true }); }
+      for (let i = 0; i < 9; i++) { const s = new THREE.Group(); A(s, sph(0.18), 0xf1c9a5, 0, 0, 0); A(s, box(0.4, 0.14, 0.3), PAL[i % 8], 0, -0.14, 0); Gp.add(s); swim.push(s); bodies.push({ x: Math.cos(i * 0.7) * 3, z: Math.sin(i * 0.7) * 3, r: 0.32, m: 0.8, mesh: s }); }
+      const arena = new Arena(5.3, bodies, { thrust: 1.4, damp: 0.9, wallE: 0.55, e: 0.8, maxV: 2.6 });
+      for (const [x, z] of [[-6.8, 4], [6.8, -2]]) { A(Gp, box(0.1, 2.8, 0.1), 0xd8d2c0, x, 1.4, z); wedgeRoof(Gp, 1.7, 0.7, 3.0, 0xe4572e, 0xfaf3df, 6); for (let i = 0; i < 6; i++) Gp.children[Gp.children.length - 1 - i].position.set(x, 3.0, z); }
       for (const [x, z] of [[-6.6, -1], [6.6, 3]]) A(Gp, box(0.7, 0.25, 1.8), 0xfaf3df, x, 0.4, z);
+      let lastT = null;
+      const wh = (x, z, t, amp) => Math.sin(z * 0.85 - t * 2.4) * amp * (0.35 + (z + 5.5) / 14) + Math.sin(x * 0.7 + t * 1.3) * amp * 0.2;
       update = (t, run) => {
+        const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
         const amp = run ? 0.5 : 0.1; const arr = pos.array;
-        for (let i = 0; i < arr.length; i += 3) { const x = base[i], z = base[i + 2]; arr[i + 1] = Math.sin(z * 0.85 - t * 2.4) * amp * (0.35 + (z + 5.5) / 14) + Math.sin(x * 0.7 + t * 1.3) * amp * 0.2; }
+        for (let i = 0; i < arr.length; i += 3) arr[i + 1] = wh(base[i], base[i + 2], t, amp);
         pos.needsUpdate = true; geo.computeVertexNormals();
-        rings.forEach((r, i) => { r.position.y = 0.95 + Math.sin(t * 2.4 - r.position.z * 0.85) * amp * 0.5; r.rotation.x = Math.PI / 2 + Math.sin(t * 2 + i) * 0.15; });
-        swim.forEach((s, i) => { const a = t * 0.3 + i * 0.7; s.position.set(Math.cos(a + i) * (2 + (i % 3) * 1.2), 0.9 + Math.sin(t * 2.4 - s.position.z * 0.85) * amp * 0.5, Math.sin(a * 1.1) * (2.2 + (i % 2))); });
+        arena.step(dt, (b) => { const push = Math.cos(b.z * 0.85 - t * 2.4) * amp * (b.ring ? 3.2 : 1.2) + (run ? 0.5 : 0.1) * (b.ring ? 1 : 0.4); return [Math.sin(b.x * 0.7 + t * 1.3) * amp * 0.6, push]; }, run);
+        for (const b of bodies) {
+          const y = 0.72 + wh(b.x, b.z, t, amp);
+          if (b.ring) { b.mesh.position.set(b.x, y + 0.2, b.z); b.mesh.rotation.x = Math.PI / 2 + Math.cos(b.z * 0.85 - t * 2.4) * amp * 0.5; b.mesh.rotation.z += b.vx * dt * 0.8; }
+          else { b.mesh.position.set(b.x, y + 0.12, b.z); b.mesh.rotation.y = -Math.atan2(b.vz, b.vx) + Math.PI / 2; }
+        }
       };
       break;
     }

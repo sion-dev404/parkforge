@@ -204,6 +204,24 @@ export class Game {
     this.recomputeAccess(); this.changed();
     return o;
   }
+  separateGuests(dt) {
+    // 손님끼리 겹치지 않도록 밀어냄 (공간 해시 + 위치 보정)
+    const cells = new Map(), arr = [];
+    for (const g of this.guests) { if (g.state !== 'walk' && g.state !== 'queue') continue; arr.push(g); const k = ((g.x | 0) << 9) + (g.z | 0); const c = cells.get(k); if (c) c.push(g); else cells.set(k, [g]); }
+    const R = 0.5, k = Math.min(1, dt * 14);
+    for (const a of arr) {
+      const cx = a.x | 0, cz = a.z | 0;
+      for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+        const c = cells.get(((cx + ox) << 9) + (cz + oz)); if (!c) continue;
+        for (const b of c) {
+          if (b === a || b.id > a.id && false) continue;
+          const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz; if (d2 >= R * R || d2 < 1e-6) continue;
+          const d = Math.sqrt(d2), push = (R - d) * 0.5 * k; const nx = dx / d, nz = dz / d;
+          a.x -= nx * push; a.z -= nz * push;
+        }
+      }
+    }
+  }
   rideStats(type, H) {
     const c = CAT[type]; if (!c.hgt) return { cap: c.cap, dur: c.dur, exc: c.exc, int: c.int, nau: c.nau };
     if (type === 'orb') return { cap: 4, dur: 14 + Math.sqrt(H) * 2, exc: clamp(4 + H / 60, 4, 10), int: clamp(3 + H / 60, 3, 10), nau: clamp(2 + H / 50, 2, 10) };
@@ -240,7 +258,7 @@ export class Game {
         if (z >= 0 && z + f.d < N && x + f.w <= N - 2 && this.canPlace(type, x, z, r)) {
           const hgt = c.hgt ? Math.round(rnd(0.6, 1) * (type === 'orb' ? 900 : 700) / 10) * 10 : 0;
           const o = this.addObject(type, x, z, r, { height: hgt || undefined }, true);
-          if (o) { built++; if (type === 'orb') o.price = 99; else if (c.hgt) o.price = 40; else if (c.k === 'ride') o.price = Math.min(c.maxPrice || 20, 12); k++; x += f.w + 1; continue; }
+          if (o) { built++; if (type === 'orb') o.price = 999; else if (c.hgt) o.price = 40; else if (c.k === 'ride') o.price = Math.min(c.maxPrice || 20, 12); k++; x += f.w + 1; continue; }
         }
         x++;
       }
@@ -342,7 +360,7 @@ export class Game {
     const shirts = [0xe4572e, 0x2e86ab, 0xf2a900, 0x3fa34d, 0x8e5cc0, 0xd6457a, 0x17bebb, 0xf4efe2, 0x394150];
     const skins = [0xf1c9a5, 0xd9a47a, 0xb97e55, 0x8a5a3a, 0xf6d6bd];
     const g = { x: (tx + 0.5) * TS + rnd(-0.5, 0.5), z: (tz + 0.5) * TS, tx, tz, ntx: -1, ntz: -1, ptx: -1, ptz: -1, path: [], goal: null, state: 'walk', timer: 0, cool: rnd(0, 3),
-      hunger: rnd(55, 100), thirst: rnd(55, 100), toilet: rnd(70, 100), happy: rnd(55, 75), money: Math.round(rnd(50, 160)), tol: rnd(3.5, 9), fav: rnd(2, 8),
+      hunger: rnd(55, 100), thirst: rnd(55, 100), toilet: rnd(70, 100), happy: rnd(55, 75), money: this.mode === 'sandbox' ? Infinity : Math.round(rnd(50, 160)), tol: rnd(3.5, 9), fav: rnd(2, 8),
       stay: rnd(240, 520), shirt: shirts[(Math.random() * shirts.length) | 0], skin: skins[(Math.random() * skins.length) | 0], pants: [0x2f3b52, 0x394150, 0x6b5a3c, 0x23527a, 0x4a4f57, 0x7a3b3b][(Math.random() * 6) | 0], hair: [0x2a1d14, 0x5a3a1c, 0xc58a3a, 0x151515, 0x8a8a8a, 0xb5472a][(Math.random() * 6) | 0], thought: '', thoughtT: 0, off: rnd(-0.45, 0.45), bob: rnd(0, 6), wait: 0, rides: 0, sick: 0, face: 0 };
     if (staffType) { g.staff = staffType; g.shirt = staffType === 'jan' ? 0x3fa34d : 0xf2a900; g.skin = skins[1]; g.pants = 0x2f3b52; g.hair = 0x2a1d14; g.stay = 1e9; g.hunger = g.thirst = g.toilet = 100; }
     return g;
@@ -390,7 +408,7 @@ export class Game {
     if (why && !g.thoughtT) { g.thought = t('thought.' + why); g.thoughtT = 4; }
     const r = Math.random();
     if (r < 0.72) {
-      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= (o.bargain ? 5 : o.price) && o.queue.length < o.cap * 2 && (o.bargain ? o.price * 0.08 : o.price) <= 2.5 + o.exc * 1.25);
+      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= (o.bargain ? 5 : o.price) && o.queue.length < o.cap * 2 && (o.bargain ? 0 : o.price) <= 2.5 + o.exc * 1.25);
       if (rides.length) {
         const w = rides.map((o) => Math.max(0.2, o.exc * (1.3 - Math.abs(o.int - g.fav) / 9)) / (1 + o.queue.length * 0.12));
         let s = w.reduce((a, b) => a + b, 0) * Math.random(), pick = rides[0];
@@ -406,7 +424,7 @@ export class Game {
   arrive(g, o) {
     if (o.kind === 'ride') {
       if (!o.open || o.broken || o.queue.length >= o.cap * 2.5) { g.goal = null; return; }
-      if ((o.bargain ? o.price * 0.08 : o.price) > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
+      if ((o.bargain ? 0 : o.price) > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
       if (g.money < (o.bargain ? 5 : o.price)) { g.goal = null; return; }
       if (o.int > g.tol + 1.5 && Math.random() < 0.7) { g.goal = null; g.happy -= 1; return; }
       g.state = 'queue'; g.wait = 0; g.qobj = o; o.queue.push(g);
@@ -528,6 +546,7 @@ export class Game {
     for (const o of this.objs.values()) if (o.kind === 'ride') this.updateRide(o, dt);
     for (let i = this.guests.length - 1; i >= 0; i--) { const g = this.guests[i]; this.updateGuest(g, dt, false); if (g.dead) this.guests.splice(i, 1); }
     for (const w of this.walkers) this.updateGuest(w, dt, true);
+    this.separateGuests(dt);
     let bins = 0; for (const o of this.objs.values()) if (o.type === 'bin') bins++;
     this.litter = Math.max(0, this.litter - dt * (0.12 * this.staff.jan + 0.01 * bins));
     this.mechTimer += dt;

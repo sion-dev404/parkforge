@@ -155,12 +155,12 @@ function updateHud() {
   if (!ui.chips) return;
   const c = ui.chips;
   c.name.b.textContent = game.parkName + (game.mode === 'sandbox' ? ` · ${t('top.sandbox')}` : '');
-  c.cash.b.textContent = game.mode === 'sandbox' ? '∞' : fmt(game.cash); c.cash.c.classList.toggle('warn', game.mode !== 'sandbox' && game.cash < 0);
+  c.cash.b.textContent = game.mode === 'sandbox' ? fmt(game.stats.income) : fmt(game.cash); c.cash.c.classList.toggle('warn', game.mode !== 'sandbox' && game.cash < 0);
   c.guests.b.textContent = game.guests.length;
   c.rating.b.textContent = Math.round(game.stats.rating);
   const hr = game.hourNow ?? 8; const hh = Math.floor(hr), mm = Math.floor((hr - hh) * 60 / 10) * 10;
   c.time.s.textContent = t('top.day') + ' ' + game.day; c.time.b.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-  c.cash.s.textContent = t('top.cash'); c.guests.s.textContent = t('top.guests'); c.rating.s.textContent = t('top.rating');
+  c.cash.s.textContent = game.mode === 'sandbox' ? t('top.income') : t('top.cash'); c.guests.s.textContent = t('top.guests'); c.rating.s.textContent = t('top.rating');
   updateSpeedUi();
   if (game.mode === 'career') {
     ui.goals.classList.remove('hide'); ui.goals.replaceChildren(h('h4', {}, t('goal.title')), ...game.goals().map((g) => h('div', { class: 'g' + (game.goalDone[g.id] ? ' done' : '') }, h('span', {}, t('goal.' + g.id)), h('span', {}, g.prog))));
@@ -183,7 +183,7 @@ function renderInfo(o, soft) {
   const dyn = h('div', { id: 'info-dyn' }); ui.side.append(dyn); fillDyn(dyn, o);
   if (o.kind === 'ride' || o.kind === 'shop') {
     const max = CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30));
-    ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
+    ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, step: max > 200 ? 10 : 1, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
   }
   if (o.hgt) ui.side.append(h('div', { class: 'field' }, h('label', {}, t('info.height') + ': ', h('b', { id: 'hv' }, o.hgt + ' m')),
     h('input', { type: 'range', min: 10, max: 1000, step: 10, value: o.hgt, oninput: (e) => { $('#hv').textContent = e.target.value + ' m'; }, onchange: (e) => { game.setHeight(o, +e.target.value); renderInfo(o); } })));

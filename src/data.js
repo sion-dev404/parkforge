@@ -16,7 +16,7 @@ export const CAT = {
   wavepool: { k: 'ride', w: 6, d: 6, cost: 12000, price: 5, cap: 40, dur: 28, exc: 6.2, int: 2.4, nau: 1.4, up: 45, maxPrice: 40 },
   splash:   { k: 'ride', w: 4, d: 4, cost: 5000, price: 3, cap: 20, dur: 18, exc: 5.0, int: 1.2, nau: 0.5, up: 20, maxPrice: 30 },
   slidetower: { k: 'ride', w: 5, d: 5, cost: 14000, perM: 45, price: 8, cap: 6, dur: 20, exc: 7, int: 6, nau: 4, up: 40, hgt: true, defH: 120, maxPrice: 60 },
-  orb:      { k: 'ride', w: 6, d: 6, cost: 20000, perM: 60, price: 99, cap: 4, dur: 30, exc: 9, int: 7, nau: 5, up: 60, hgt: true, defH: 200, bargain: true, maxPrice: 99 },
+  orb:      { k: 'ride', w: 6, d: 6, cost: 20000, perM: 60, price: 999, cap: 4, dur: 30, exc: 9, int: 7, nau: 5, up: 60, hgt: true, defH: 200, bargain: true, maxPrice: 9999 },
   burger:   { k: 'shop', w: 2, d: 2, cost: 900, price: 4, up: 8, give: { hunger: 55 }, sell: 'food' },
   drink:    { k: 'shop', w: 2, d: 2, cost: 700, price: 2, up: 6, give: { thirst: 60 }, sell: 'drink' },
   icecream: { k: 'shop', w: 2, d: 2, cost: 850, price: 3, up: 7, give: { hunger: 15, thirst: 30, happy: 6 }, sell: 'food' },

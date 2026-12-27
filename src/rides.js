@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mat } from './models.js';
 import { buildWater } from './water.js';
+import { Arena } from './physics.js';
 
 const gc = new Map();
 const G = (k, f) => { if (!gc.has(k)) gc.set(k, f()); return gc.get(k); };
@@ -131,7 +132,15 @@ export function buildRide(type, opts = {}) {
         A(c, box(0.04, 0.16, 0.3), DARK, 0.15, 0.82, 0, { rz: 0.5 }); A(c, box(1.02, 0.12, 0.84), DARK, 0, 0.3, 0);
         A(c, box(0.03, 1.8, 0.03), 0xcccccc, -0.35, 1.5, 0); A(c, box(0.16, 0.05, 0.08), 0xffd36a, 0.52, 0.5, 0.2, { m: GLOW });
       }
-      update = (t, run) => cars.forEach((c, i) => { const a = t * (run ? 0.75 : 0) + i * 0.8; const rx = 2.6 + Math.sin(i * 1.7) * 0.7; c.position.set(Math.cos(a * (1 + i * 0.05)) * rx, 0.2, Math.sin(a * (1 - i * 0.04)) * rx); c.rotation.y = -a * 1.05; });
+      // 실제 충돌 물리: 벽·차끼리 탄성 충돌, 부딪히면 방향 전환
+      const bodies = cars.map((c, i) => ({ x: Math.cos(i * 0.785) * 2.3, z: Math.sin(i * 0.785) * 2.3, r: 0.62, m: 1 + (i % 3) * 0.25, mesh: c, h: i * 0.785 + 1.5 }));
+      const arena = new Arena(3.75, bodies, { thrust: 4.2, damp: 0.55, wallE: 0.75, e: 0.9, maxV: 3.6 });
+      let lastT = null;
+      update = (t, run) => {
+        const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
+        arena.step(dt, null, run);
+        for (const b of bodies) { b.mesh.position.set(b.x, 0.2, b.z); const sp = Math.hypot(b.vx, b.vz); if (sp > 0.25) { const th = -Math.atan2(b.vz, b.vx); let d = th - b.mesh.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); b.mesh.rotation.y += d * Math.min(1, dt * 8); } }
+      };
       break;
     }
     case 'pirate': {
