@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 const SKY_VS = `
@@ -100,14 +101,20 @@ export class Post {
   setLevel(level) { if (level === this.level && (level === 'low' || this.c)) return; this.level = level; this.dispose(); if (level !== 'low') this.build(); }
   build() {
     const r = this.r, pr = r.getPixelRatio();
-    const rt = new THREE.WebGLRenderTarget(this.w * pr, this.h * pr, { type: THREE.HalfFloatType, samples: this.level === 'high' ? 4 : 2 });
+    const rt = new THREE.WebGLRenderTarget(this.w * pr, this.h * pr, { type: THREE.HalfFloatType, samples: (this.level === 'high' || this.level === 'ultra') ? 4 : 2 });
     this.c = new EffectComposer(r, rt); this.c.setPixelRatio(pr); this.c.setSize(this.w, this.h);
     this.c.addPass(new RenderPass(this.scene, this.camera));
-    if (this.level === 'high') { this.bloom = new UnrealBloomPass(new THREE.Vector2(this.w / 2, this.h / 2), 0.32, 0.7, 0.92); this.c.addPass(this.bloom); }
+    if (this.level === 'ultra') {
+      this.ao = new GTAOPass(this.scene, this.camera, this.w, this.h);
+      this.ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 2, scale: 1.1, samples: 10, distanceFallOff: 1, screenSpaceRadius: false });
+      this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 12 });
+      this.ao.blendIntensity = 0.9; this.c.addPass(this.ao);
+    }
+    if (this.level === 'high' || this.level === 'ultra') { this.bloom = new UnrealBloomPass(new THREE.Vector2(this.w / 2, this.h / 2), 0.32, 0.7, 0.92); this.c.addPass(this.bloom); }
     this.grade = new ShaderPass(GRADE); this.c.addPass(this.grade);
     this.c.addPass(new OutputPass());
   }
   setSize(w, h) { this.w = w; this.h = h; if (this.c) { this.c.setPixelRatio(this.r.getPixelRatio()); this.c.setSize(w, h); } }
   render(dt) { if (this.c) this.c.render(dt); else this.r.render(this.scene, this.camera); }
-  dispose() { if (this.c) { this.c.renderTarget1?.dispose(); this.c.renderTarget2?.dispose(); this.c.passes.forEach((p) => p.dispose?.()); this.c = null; this.bloom = null; this.grade = null; } }
+  dispose() { if (this.c) { this.c.renderTarget1?.dispose(); this.c.renderTarget2?.dispose(); this.c.passes.forEach((p) => p.dispose?.()); this.c = null; this.bloom = null; this.grade = null; this.ao = null; } }
 }

@@ -52,7 +52,7 @@ function boot() {
     togglePause: () => setSpeed(game.speed === 0 ? (state.lastSpeed || 1) : 0),
     dayEnd: () => { autosave(); submitScoreSilent(); }
   });
-  game.opt = { shadows: prefs.shadows, quality: prefs.quality }; game.maxGuests = prefs.maxGuests; game.applyOptions();
+  game.opt = { shadows: prefs.shadows, quality: prefs.quality, autoRes: prefs.autoRes !== false }; game.maxGuests = prefs.maxGuests; game.applyOptions();
   buildHud();
   game.start();
   loadConfig();
@@ -373,7 +373,7 @@ function showSettings(after) {
   const nick = h('input', { type: 'text', maxlength: 20, value: auth.get()?.name || localStorage.getItem('pf_nick') || '' });
   const sound = h('select', { onchange: (e) => { prefs.sound = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.sound }, t('set.on')), h('option', { value: 0, selected: !prefs.sound }, t('set.off')));
   const sh = h('select', { onchange: (e) => { prefs.shadows = e.target.value === '1'; savePrefs(); game.opt.shadows = prefs.shadows; game.applyOptions(); } }, h('option', { value: 1, selected: prefs.shadows }, t('set.on')), h('option', { value: 0, selected: !prefs.shadows }, t('set.off')));
-  const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'mid', selected: prefs.quality === 'mid' }, t('set.q.mid')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
+  const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'ultra', selected: prefs.quality === 'ultra' }, t('set.q.ultra')), h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'mid', selected: prefs.quality === 'mid' }, t('set.q.mid')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
   const mg = h('select', { onchange: (e) => { prefs.maxGuests = +e.target.value; savePrefs(); game.maxGuests = prefs.maxGuests; } }, ...[700, 1500, 3000, 6000].map((v) => h('option', { value: v, selected: v === prefs.maxGuests }, v.toLocaleString())));
   const fsSel = h('select', { onchange: (e) => { prefs.fullscreen = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.fullscreen !== false }, t('set.on')), h('option', { value: 0, selected: prefs.fullscreen === false }, t('set.off')));
   const msg = h('div', { class: 'note ok' });
@@ -381,7 +381,7 @@ function showSettings(after) {
     const n = nick.value.trim(); localStorage.setItem('pf_nick', n); if (!n) return;
     try { await api.ensurePlayer(n); msg.textContent = t('toast.saved'); } catch (e) { msg.textContent = t(errKey(e)); }
   } }, t('set.save'));
-  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q), field(t('set.maxguests'), mg), field(t('set.fullscreen'), fsSel), deferredInstall ? field('', h('button', { class: 'btn', onclick: async () => { deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch { /* 무시 */ } deferredInstall = null; closeModal(); } }, t('install.app'))) : null));
+  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q), field(t('set.autores'), h('select', { onchange: (e) => { prefs.autoRes = e.target.value === '1'; savePrefs(); game.opt.autoRes = prefs.autoRes; } }, h('option', { value: 1, selected: prefs.autoRes !== false }, t('set.on')), h('option', { value: 0, selected: prefs.autoRes === false }, t('set.off')))), field(t('set.maxguests'), mg), field(t('set.fullscreen'), fsSel), deferredInstall ? field('', h('button', { class: 'btn', onclick: async () => { deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch { /* 무시 */ } deferredInstall = null; closeModal(); } }, t('install.app'))) : null));
 }
 function savePrefs() { localStorage.setItem('pf_prefs', JSON.stringify(prefs)); }
 

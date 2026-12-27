@@ -43,6 +43,8 @@ const D = {
   'ed.min': ['승강장과 최소 4개 지점은 지울 수 없습니다', 'Station and 4 nodes minimum are required', '乗り場と最低4点は削除できません', '站台和至少4个节点不能删除'],
   'ed.station': ['승강장 지점은 옮길 수 없습니다', 'The station node cannot be moved', '乗り場の点は動かせません', '站台节点不可移动'],
   'ed.hint': ['편집하면 속도·G·평점이 즉시 다시 계산됩니다.', 'Speed, G and ratings are recalculated instantly.', '速度・G・評価は即座に再計算されます。', '速度、G值和评分会立即重新计算。'],
+  'set.q.ultra': ['최고 (AO·블룸·MSAA, 고사양)', 'Ultra (AO, bloom, MSAA)', '最高 (AO・ブルーム)', '最高 (AO·泛光)'],
+  'set.autores': ['자동 해상도 (프레임 유지)', 'Auto resolution (keep FPS)', '自動解像度 (FPS維持)', '自动分辨率 (保持帧率)'],
   'set.q.mid': ['보통 (색보정)', 'Medium (grading)', '中 (色調補正)', '中 (调色)'],
   'set.save': ['저장', 'Save', '保存', '保存'],
   'set.on': ['켜짐', 'On', 'オン', '开'],

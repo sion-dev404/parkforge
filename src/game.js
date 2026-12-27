@@ -1243,8 +1243,10 @@ export class Game {
   }
   applyOptions() {
     this.renderer.shadowMap.enabled = this.opt.shadows; this.sun.castShadow = this.opt.shadows;
-    this.renderer.setPixelRatio(this.opt.quality === 'low' ? 1 : Math.min(devicePixelRatio, 2));
-    this.post.setLevel(this.opt.quality === 'mid' ? 'mid' : this.opt.quality === 'low' ? 'low' : 'high');
+    this.basePR = this.opt.quality === 'low' ? 1 : Math.min(devicePixelRatio, 2);
+    this.renderer.setPixelRatio(this.basePR);
+    this.post.setLevel(['ultra', 'high', 'mid', 'low'].includes(this.opt.quality) ? this.opt.quality : 'high');
+    this.resScale = 1; this._fAcc = 0; this._fN = 0; this._fCool = 2;
     const sz = this.opt.quality === 'low' ? 1024 : 2048; this.sun.shadow.mapSize.set(sz, sz);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
@@ -1273,6 +1275,7 @@ export class Game {
     this.updateHover();
     this.animate(dt); this.updateFx(dt);
     this.updateLighting();
+    this.adaptRes(dt);
     this.post.render(dt);
   }
   animate(dt = 0.016) {
@@ -1343,6 +1346,18 @@ export class Game {
     }
     this.hourNow = hour;
   }
+  // 자동 해상도: 프레임이 느리면 렌더 해상도를 낮추고, 여유가 있으면 다시 올린다
+  adaptRes(dt) {
+    if (this.opt.autoRes === false) { if ((this.resScale || 1) !== 1) { this.resScale = 1; this.applyRes(); } return; }
+    this._fAcc += dt; this._fN++; this._fCool -= dt;
+    if (this._fN < 40) return;
+    const avg = this._fAcc / this._fN; this._fAcc = 0; this._fN = 0;
+    if (this._fCool > 0) return;
+    const s0 = this.resScale || 1; let s = s0;
+    if (avg > 0.024 && s > 0.5) s = Math.max(0.5, s - 0.12); else if (avg < 0.0145 && s < 1) s = Math.min(1, s + 0.06);
+    if (s !== s0) { this.resScale = s; this._fCool = 1.2; this.applyRes(); }
+  }
+  applyRes() { this.renderer.setPixelRatio((this.basePR || 1) * (this.resScale || 1)); this.resize(); }
   capture(w = 320, h = 180) {
     this.post.render(0);
     const c = document.createElement('canvas'); c.width = w; c.height = h; const cx = c.getContext('2d');
