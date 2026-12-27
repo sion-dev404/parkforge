@@ -52,7 +52,7 @@ function wedgeRoof(p, r, h, y, c1, c2, n = 8) {
 }
 
 export function buildWater(type, opts = {}) {
-  const Gp = new THREE.Group(); let update = () => {};
+  const Gp = new THREE.Group(); let update = () => {}; let focus = null; const _fv = new THREE.Vector3();
   const H = Math.max(10, opts.height || 100);
   switch (type) {
     case 'slidetower': {
@@ -87,6 +87,7 @@ export function buildWater(type, opts = {}) {
         const r = new THREE.Group(); A(r, G('tor', () => new THREE.TorusGeometry(0.6, 0.2, 4, 8)), PAL[i], 0, 0, 0, { rx: Math.PI / 2 });
         A(r, box(0.4, 0.5, 0.3), PAL[(i + 3) % 8], 0, 0.3, 0); A(r, sph(0.18), 0xf1c9a5, 0, 0.7, 0); Gp.add(r); r.visible = false; riders.push(r);
       }
+      focus = () => { const r = riders.find((x) => x.visible); const n = r || Gp; n.updateWorldMatrix(true, false); n.getWorldPosition(_fv); if (!r) _fv.y += H; return { x: _fv.x, y: _fv.y + 1.2, z: _fv.z }; };
       const tmp = new THREE.Vector3(), tg = new THREE.Vector3(); let lastT = null;
       update = (t, run) => {
         const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
@@ -141,6 +142,7 @@ export function buildWater(type, opts = {}) {
         A(orb, cyl(0.9, 0.9, 0.1, 8), DARK, 0, -0.9, 0);
         orbs.push({ orb, shell });
       }
+      focus = () => { const n = orbs[0].orb; n.updateWorldMatrix(true, false); n.getWorldPosition(_fv); return { x: _fv.x, y: _fv.y + 0.5, z: _fv.z }; };
       const pt = new THREE.Vector3(), tn = new THREE.Vector3(), q = new THREE.Quaternion(), ax = new THREE.Vector3(); let lastT = null;
       update = (t, run) => {
         const dt = lastT === null ? 0 : Math.min(0.3, Math.max(0, t - lastT)); lastT = t;
@@ -218,5 +220,5 @@ export function buildWater(type, opts = {}) {
     }
     default: return null;
   }
-  return { group: Gp, update };
+  return { group: Gp, update, focus };
 }

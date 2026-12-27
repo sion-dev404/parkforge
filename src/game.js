@@ -11,6 +11,7 @@ const inMap = (x, z) => x >= 0 && z >= 0 && x < N && z < N;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
 const MAX_GUESTS = 6000;
+const TOUCH_PASSIVE = ['select', 'place', 'coaster', 'bulldoze'];
 const PSTYLE = [null, [0.97, 0.92, 0.82], [0.95, 0.97, 1.0], [1.0, 0.62, 0.5], [0.8, 0.58, 0.34], [0.72, 0.92, 0.9]];
 
 export class Game {
@@ -47,6 +48,8 @@ export class Game {
     this.initTerrain(); buildBackdrop(this.scene);
     this.initGuests();
     this.initOverlay();
+    this.marker = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 4), new THREE.MeshBasicMaterial({ color: 0xffd23f })); this.marker.rotation.x = Math.PI; this.marker.visible = false; this.scene.add(this.marker);
+    this.playMode = false; this.player = null; this.joy = { x: 0, y: 0, run: false }; this.camFocusY = null; this.camY = null; this.nearby = null; this.promptKey = '';
     this.bindInput();
     this.bfsPrev = new Int32Array(N * N); this.bfsSeen = new Int32Array(N * N); this.bfsStamp = 0; this.bfsQ = new Int32Array(N * N);
     this.newGame({ mode: 'sandbox', name: '' }, true);
@@ -57,6 +60,7 @@ export class Game {
 
   // ---------- 초기화 / 상태 ----------
   newGame(o, silent) {
+    if (this.playMode) { this.playMode = false; this.player = null; this.marker.visible = false; this.camFocusY = null; this.camY = null; this.cb.play?.(false); }
     for (const ob of [...this.objs.values()]) this.disposeObj(ob);
     this.objs = new Map(); this.nextId = 1;
     this.occ = new Int32Array(N * N);
@@ -277,6 +281,104 @@ export class Game {
     this.cb.hud?.();
     return { linked, tiles, skipped };
   }
+  // ---------- 직접하기: 만든 사람이 손님이 되어 공원을 체험 ----------
+  enterPlay() {
+    if (this.playMode) return;
+    const gt = this.gateTile, tx = gt % N, tz = (gt / N) | 0;
+    this.player = { isPlayer: true, x: (tx + 0.5) * TS, z: (tz + 0.5) * TS, tx, tz, ntx: -1, face: 0, bob: 0, moving: false, state: 'player',
+      hunger: 90, thirst: 90, toilet: 95, happy: clamp(this.stats.mood ?? 60, 40, 100), money: this.mode === 'sandbox' ? Infinity : 300, tol: 7, fav: 5, sick: 0, wait: 0, rides: 0,
+      shirt: 0xff3b6b, skin: 0xf1c9a5, pants: 0x23527a, hair: 0x2a1d14 };
+    this.playMode = true; this.setTool(null); this.selected = null; this.cb.select?.(null); this.clearGhost();
+    this.cam.dist = 9; this.cam.pitch = 0.5; this.cam.x = this.player.x; this.cam.z = this.player.z; this.camY = null;
+    if (this.speed === 0) this.speed = 1;
+    this.cb.play?.(true);
+  }
+  exitPlay() {
+    if (!this.playMode) return; const p = this.player;
+    if (p.qobj) { const i = p.qobj.queue.indexOf(p); if (i >= 0) p.qobj.queue.splice(i, 1); }
+    for (const o of this.objs.values()) { const i = o.riding.indexOf(p); if (i >= 0) o.riding.splice(i, 1); }
+    this.flyers = this.flyers.filter((f) => f.g !== p);
+    this.playMode = false; this.player = null; this.marker.visible = false; this.camFocusY = null; this.camY = null; this.nearby = null; this.promptKey = '';
+    this.cam.dist = 55; this.cam.pitch = 0.75; this.joy.x = this.joy.y = 0; this.joy.run = false;
+    this.setTool({ type: 'select' }); this.cb.prompt?.(null); this.cb.play?.(false);
+  }
+  tickPlayer(dt) {
+    const p = this.player;
+    p.hunger = Math.max(0, p.hunger - dt * 0.15); p.thirst = Math.max(0, p.thirst - dt * 0.22); p.toilet = Math.max(0, p.toilet - dt * 0.1);
+    let dh = 0; if (p.hunger < 18) dh -= 0.14; if (p.thirst < 18) dh -= 0.18; if (p.toilet < 15) dh -= 0.2;
+    if (dh === 0) dh = clamp((this.stats.mood - p.happy) * 0.05, -0.3, 1.0);
+    p.happy = clamp(p.happy + dh * dt, 0, 100); if (p.sick > 0) p.sick -= dt;
+  }
+  blockedAt(x, z) { const tx = Math.floor(x / TS), tz = Math.floor(z / TS); return !inMap(tx, tz) || this.occ[ti(tx, tz)] > 0; }
+  movePlayer(p, dx, dz) {
+    const nx = p.x + dx, nz = p.z + dz, r = 0.28;
+    if (this.blockedAt(nx - r, nz - r) || this.blockedAt(nx + r, nz - r) || this.blockedAt(nx - r, nz + r) || this.blockedAt(nx + r, nz + r)) return;
+    p.x = nx; p.z = nz;
+  }
+  updatePlayer(dt) {
+    const p = this.player; if (!p) return; const cd = this.cam; let useY = null;
+    if (p.state === 'player') {
+      const k = this.keys; let ix = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0), iz = (k.s || k.arrowdown ? 1 : 0) - (k.w || k.arrowup ? 1 : 0);
+      ix += this.joy.x; iz += this.joy.y; const len = Math.hypot(ix, iz); if (len > 1) { ix /= len; iz /= len; }
+      const run = k.shift || this.joy.run, sp = run ? 7.5 : 4.4, c = Math.cos(cd.yaw), s = Math.sin(cd.yaw);
+      const dx = (ix * c + iz * s) * sp * dt, dz = (-ix * s + iz * c) * sp * dt;
+      if (dx || dz) { this.movePlayer(p, dx, 0); this.movePlayer(p, 0, dz); p.face = Math.atan2(dx, dz); p.bob += dt * (run ? 14 : 10); p.moving = true; } else p.moving = false;
+      cd.x += (p.x - cd.x) * Math.min(1, dt * 8); cd.z += (p.z - cd.z) * Math.min(1, dt * 8);
+      this.updateNearby();
+    } else if (p.state === 'queue') {
+      p.moving = false; p.wait += dt; cd.x += (p.x - cd.x) * Math.min(1, dt * 8); cd.z += (p.z - cd.z) * Math.min(1, dt * 8);
+      if (p.wait > 150) this.leaveQueue(p);
+      this.setPrompt({ mode: 'cancel', o: p.qobj });
+    } else if (p.state === 'riding') {
+      const f = this.rideFocus(p.ride); if (f) { cd.x += (f.x - cd.x) * Math.min(1, dt * 6); cd.z += (f.z - cd.z) * Math.min(1, dt * 6); useY = f.y; }
+      this.setPrompt(null);
+    } else if (p.state === 'fly') {
+      const f = this.flyers.find((x) => x.g === p); if (f) { cd.x = f.x; cd.z = f.z; useY = f.y; } this.setPrompt(null);
+    }
+    if (useY === null) { this.camY = null; this.camFocusY = null; } else { this.camY = this.camY === null ? useY : this.camY + (useY - this.camY) * Math.min(1, dt * 6); this.camFocusY = this.camY; }
+  }
+  updateNearby() {
+    const p = this.player; let best = null, bd = 1.8, bt = -1;
+    for (const o of this.objs.values()) {
+      if (o.kind !== 'ride' && o.kind !== 'shop') continue;
+      for (const a of o.access) { const d = Math.hypot(((a % N) + 0.5) * TS - p.x, (((a / N) | 0) + 0.5) * TS - p.z); if (d < bd) { bd = d; best = o; bt = a; } }
+    }
+    this.nearby = best; this.nearbyTile = bt;
+    this.setPrompt(best ? { mode: best.kind, o: best } : null);
+  }
+  setPrompt(info) {
+    const key = info ? info.mode + ':' + (info.o ? info.o.id + ':' + info.o.price : '') : '';
+    if (key === this.promptKey) return; this.promptKey = key; this.cb.prompt?.(info);
+  }
+  leaveQueue(p) { if (p.qobj) { const i = p.qobj.queue.indexOf(p); if (i >= 0) p.qobj.queue.splice(i, 1); } p.qobj = null; p.state = 'player'; p.wait = 0; }
+  playerInteract() {
+    const p = this.player; if (!p) return;
+    if (p.state === 'queue') { this.leaveQueue(p); return; }
+    if (p.state !== 'player' || !this.nearby) return;
+    const o = this.nearby;
+    if (o.kind === 'ride') {
+      if (!o.open || o.broken) { this.cb.toast?.(t('play.closed')); return; }
+      if (o.queue.length >= o.cap * 2.5) { this.cb.toast?.(t('play.full')); return; }
+      const need = (o.bargain || this.bargainAll) ? Math.min(o.price, 5) : o.price;
+      if (p.money < need) { this.cb.toast?.(t('play.nomoney')); this.cb.sfx?.('bad'); return; }
+      const a = this.nearbyTile; p.x = ((a % N) + 0.5) * TS; p.z = (((a / N) | 0) + 0.5) * TS; p.tx = a % N; p.tz = (a / N) | 0;
+      p.state = 'queue'; p.wait = 0; p.qobj = o; o.queue.push(p); this.cb.sfx?.('tick');
+    } else if (o.kind === 'shop') {
+      if (p.money < o.price) { this.cb.toast?.(t('play.nomoney')); this.cb.sfx?.('bad'); return; }
+      p.money -= o.price; this.earn(o.price); o.revenue += o.price; o.visits++;
+      const gv = CAT[o.type].give;
+      if (gv.hunger) p.hunger = Math.min(100, p.hunger + gv.hunger); if (gv.thirst) p.thirst = Math.min(100, p.thirst + gv.thirst);
+      if (gv.toilet) p.toilet = 100; if (gv.happy) p.happy = Math.min(100, p.happy + gv.happy);
+      this.cb.toast?.(t('play.bought', { n: t('n.' + o.type) })); this.cb.sfx?.('ok');
+    }
+  }
+  rideFocus(o) {
+    if (!o) return null;
+    if (o.type === 'coaster' && o.train) { const c = o.train.cars[0].position; return { x: c.x, y: c.y + 1, z: c.z }; }
+    if (o.model?.focus) { const f = o.model.focus(); if (f) return f; }
+    if (o.model) { const p = o.model.group.position; return { x: p.x, y: p.y + ((o.hgt || 0) > 0 ? Math.min(o.hgt * 0.5, 40) : 3), z: p.z }; }
+    return null;
+  }
   launchGuest(o, g) {
     const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
     g.state = 'fly'; g.goal = null; g.path = []; g.ntx = -1; g.hide = false;
@@ -296,6 +398,7 @@ export class Game {
         if (f.vy < -4 && f.b < 3) { f.vy = -f.vy * 0.38; f.vx *= 0.65; f.vz *= 0.65; f.wx *= 0.6; f.wz *= 0.6; f.b++; }
         else {
           const g = f.g; this.flyers.splice(i, 1);
+          if (g.isPlayer) { g.state = 'player'; g.x = f.x; g.z = f.z; g.happy = Math.min(100, g.happy + 12); this.cb.toast?.(t('play.landed')); continue; }
           const cx = Math.floor(f.x / TS), cz = Math.floor(f.z / TS); let best = -1, bd = 1e9;
           for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) { const x = cx + dx, z = cz + dz; if (inMap(x, z) && this.path[ti(x, z)]) { const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = ti(x, z); } } }
           if (best < 0) { g.dead = true; continue; }
@@ -306,6 +409,8 @@ export class Game {
     }
   }
   separateGuests(dt) {
+    const pl = this.player;
+    if (pl && pl.state === 'player') for (const g of this.guests) { const dx = g.x - pl.x, dz = g.z - pl.z, d2 = dx * dx + dz * dz; if (d2 < 0.25 && d2 > 1e-6) { const d = Math.sqrt(d2), push = 0.5 - d; g.x += dx / d * push; g.z += dz / d * push; } }
     // 손님끼리 겹치지 않도록 밀어냄 (공간 해시 + 위치 보정)
     const cells = new Map(), arr = [];
     for (const g of this.guests) { if (g.state !== 'walk' && g.state !== 'queue') continue; arr.push(g); const k = ((g.x | 0) << 9) + (g.z | 0); const c = cells.get(k); if (c) c.push(g); else cells.set(k, [g]); }
@@ -420,8 +525,8 @@ export class Game {
     if (o.model) { this.objGroup.remove(o.model.group); this.disposeModel(o.model.group); }
     if (o.grp) { this.coasterGroup.remove(o.grp); o.grp.traverse((c) => { if (c.geometry && (c.isInstancedMesh || c.parent === o.grp.children[0])) c.geometry.dispose?.(); }); }
     for (const g of [...o.queue, ...o.riding]) {
-      g.state = 'walk'; g.goal = null; g.path = []; g.ntx = -1;
-      if (o.access[0] !== undefined) { g.tx = o.access[0] % N; g.tz = (o.access[0] / N) | 0; g.x = (g.tx + 0.5) * TS; g.z = (g.tz + 0.5) * TS; } else g.dead = true;
+      g.state = g.isPlayer ? 'player' : 'walk'; g.goal = null; g.path = []; g.ntx = -1; g.ride = null;
+      if (o.access[0] !== undefined) { g.tx = o.access[0] % N; g.tz = (o.access[0] / N) | 0; g.x = (g.tx + 0.5) * TS; g.z = (g.tz + 0.5) * TS; } else if (!g.isPlayer) g.dead = true;
     }
     o.queue.length = 0; o.riding.length = 0;
   }
@@ -606,9 +711,9 @@ export class Game {
       if (o.timer <= 0) {
         const take = o.queue.splice(0, o.cap);
         for (const g of take) {
-          if (g.money < ((o.bargain || this.bargainAll) ? 5 : o.price)) { g.state = 'walk'; continue; }
+          if (g.money < ((o.bargain || this.bargainAll) ? 5 : o.price)) { g.state = g.isPlayer ? 'player' : 'walk'; continue; }
           const fare = (o.bargain || this.bargainAll) ? Math.min(o.price, g.money) : o.price;
-          g.money -= fare; this.earn(fare); o.revenue += fare; if ((o.bargain || this.bargainAll)) g.happy = Math.min(100, g.happy + 4); g.state = 'riding'; g.rides++; o.riders++; o.riding.push(g);
+          g.money -= fare; this.earn(fare); o.revenue += fare; if ((o.bargain || this.bargainAll)) g.happy = Math.min(100, g.happy + 4); g.state = 'riding'; g.ride = o; g.rides++; o.riders++; o.riding.push(g);
         }
         if (!o.riding.length) { o.state = 'idle'; return; }
         o.state = 'run'; o.timer = o.dur; o.runT = 0;
@@ -622,8 +727,8 @@ export class Game {
         const fling = CAT[o.type]?.hgt ? Math.min(0.5, o.hgt / 1800) : 0;
         for (const g of o.riding) {
           if (fling && Math.random() < fling && this.flyers.length < 300) { this.launchGuest(o, g); continue; }
-          g.state = 'walk'; g.goal = null; g.path = []; g.ntx = -1;
-          if (acc !== undefined) { g.tx = acc % N; g.tz = (acc / N) | 0; g.x = (g.tx + 0.5) * TS + rnd(-0.4, 0.4); g.z = (g.tz + 0.5) * TS; } else g.dead = true;
+          g.state = g.isPlayer ? 'player' : 'walk'; g.goal = null; g.path = []; g.ntx = -1; g.ride = null;
+          if (acc !== undefined) { g.tx = acc % N; g.tz = (acc / N) | 0; g.x = (g.tx + 0.5) * TS + rnd(-0.4, 0.4); g.z = (g.tz + 0.5) * TS; } else if (!g.isPlayer) g.dead = true;
           const over = Math.max(0, o.int - g.tol);
           g.happy = clamp(g.happy + o.exc * 2.4 - over * 2.5, 0, 100);
           if (o.nau * Math.random() > 3.2 + g.tol * 0.45) { g.sick = 18; g.happy -= 8; g.thought = t('thought.sick'); g.thoughtT = 5; this.litter += 1.4; g.hunger -= 10; }
@@ -634,7 +739,7 @@ export class Game {
         o.rel -= rnd(0.8, 2.2);
         if (o.rel < 35 && Math.random() < (35 - o.rel) / 90) {
           o.broken = true; o.fix = rnd(25, 55); this.cb.toast?.(`${this.rideName(o)} ${t('toast.broken')}`);
-          for (const g of o.queue) { g.state = 'walk'; g.goal = null; } o.queue = [];
+          for (const g of o.queue) { g.state = g.isPlayer ? 'player' : 'walk'; g.goal = null; } o.queue = [];
         }
       }
     }
@@ -649,7 +754,7 @@ export class Game {
     for (const o of this.objs.values()) if (o.kind === 'ride') this.updateRide(o, dt);
     for (let i = this.guests.length - 1; i >= 0; i--) { const g = this.guests[i]; this.updateGuest(g, dt, false); if (g.dead) this.guests.splice(i, 1); }
     for (const w of this.walkers) this.updateGuest(w, dt, true);
-    this.separateGuests(dt); this.updateFlyers(dt);
+    this.separateGuests(dt); this.updateFlyers(dt); if (this.player) this.tickPlayer(dt);
     let bins = 0; for (const o of this.objs.values()) if (o.type === 'bin') bins++;
     this.litter = Math.max(0, this.litter - dt * (0.12 * this.staff.jan + 0.01 * bins));
     this.mechTimer += dt;
@@ -779,6 +884,7 @@ export class Game {
     }
   }
   act(drag) {
+    if (this.playMode) return;
     const tl = this.tool; if (!tl || !this.hit) return;
     const hx = Math.floor(this.hit.x / TS), hz = Math.floor(this.hit.z / TS);
     const terr = tl.type === 'raise' || tl.type === 'lower';
@@ -902,7 +1008,7 @@ export class Game {
       this.dragging = { cam, pan: e.button === 1 || e.shiftKey, sx: e.clientX, sy: e.clientY, moved: false, touch };
       if (!cam && e.button === 0) {
         this.painting = true; this.lastEdit = null; this.lastPathTile = null;
-        const passive = touch && (!this.tool || this.tool.type === 'select');
+        const passive = touch && (!this.tool || TOUCH_PASSIVE.includes(this.tool.type));
         if (!passive) this.act(false);
       }
     });
@@ -913,13 +1019,13 @@ export class Game {
         if (this.ptrs.size >= 2) this.gestureMove(e, prev);
         else if (this.dragging) {
           const d = this.dragging; if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 4) d.moved = true;
-          if (d.cam && !d.pan) { this.cam.yaw -= dx * 0.006; this.cam.pitch = clamp(this.cam.pitch + dy * 0.005, 0.25, 1.45); }
-          else if (d.pan || (d.touch && d.moved && (!this.tool || this.tool.type === 'select'))) this.panScreen(dx, dy);
+          if ((d.cam || this.playMode) && !d.pan) { this.cam.yaw -= dx * 0.006; this.cam.pitch = clamp(this.cam.pitch + dy * 0.005, 0.25, 1.45); }
+          else if (d.pan || (d.touch && d.moved && (!this.tool || TOUCH_PASSIVE.includes(this.tool.type)))) this.panScreen(dx, dy);
         }
         prev.x = e.clientX; prev.y = e.clientY;
       }
       this.pickGround();
-      if (this.painting && this.dragging && !this.dragging.cam && this.ptrs.size < 2 && !(this.dragging.touch && (!this.tool || this.tool.type === 'select'))) {
+      if (this.painting && this.dragging && !this.dragging.cam && this.ptrs.size < 2 && !(this.dragging.touch && (!this.tool || TOUCH_PASSIVE.includes(this.tool.type)))) {
         if (this.tool && ['path', 'raise', 'lower', 'bulldoze'].includes(this.tool.type)) this.act(true);
       }
     });
@@ -931,10 +1037,11 @@ export class Game {
       if (this.terrainDirty) { this.terrainDirty = false; for (const o of this.objs.values()) if (o.type === 'coaster') this.buildCoasterVisual(o); }
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.cam.dist = clamp(this.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 12, 900); }, { passive: false });
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.cam.dist = clamp(this.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), this.playMode ? 4 : 12, 900); }, { passive: false });
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       const k = e.key.toLowerCase(); this.keys[k] = true;
+      if (this.playMode && (k === 'e' || k === 'enter' || k === 'f')) { e.preventDefault(); this.playerInteract(); }
       if (k === 'r') this.rot = (this.rot + 1) % 4;
       if (k === 'escape') this.setTool({ type: 'select' });
       if (k === '[') this.csSetH(-1);
@@ -958,7 +1065,11 @@ export class Game {
     const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(e.clientX - other.x, e.clientY - other.y);
     if (d0 > 0 && d1 > 0) this.cam.dist = clamp(this.cam.dist * (d0 / d1), 12, 900);
     this.panScreen((e.clientX - prev.x) * 0.5, (e.clientY - prev.y) * 0.5);
+    const a0 = Math.atan2(prev.y - other.y, prev.x - other.x), a1 = Math.atan2(e.clientY - other.y, e.clientX - other.x); let da = a1 - a0; da = Math.atan2(Math.sin(da), Math.cos(da)); this.cam.yaw -= da;
   }
+  rotateCam(a) { this.cam.yaw += a; }
+  tiltCam(a) { this.cam.pitch = clamp(this.cam.pitch + a, 0.25, 1.45); }
+  zoomCam(f) { this.cam.dist = clamp(this.cam.dist * f, this.playMode ? 4 : 12, 900); }
   clampCam() { this.cam.x = clamp(this.cam.x, 0, N * TS); this.cam.z = clamp(this.cam.z, 0, N * TS); }
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
@@ -983,9 +1094,11 @@ export class Game {
   frame(dt) {
     const k = this.keys, sp = this.cam.dist * 0.9 * dt, c = Math.cos(this.cam.yaw), s = Math.sin(this.cam.yaw);
     let mx = 0, mz = 0; if (k.w || k.arrowup) mz -= 1; if (k.s || k.arrowdown) mz += 1; if (k.a || k.arrowleft) mx -= 1; if (k.d || k.arrowright) mx += 1;
-    if (mx || mz) { this.cam.x += (mx * c + mz * s) * sp; this.cam.z += (-mx * s + mz * c) * sp; this.clampCam(); }
-    if (k.q) this.cam.yaw += dt * 1.6; if (k.e) this.cam.yaw -= dt * 1.6;
-    const cd = this.cam, cp = Math.cos(cd.pitch), ty = this.heightAt(cd.x, cd.z);
+    if ((mx || mz) && !this.playMode) { this.cam.x += (mx * c + mz * s) * sp; this.cam.z += (-mx * s + mz * c) * sp; this.clampCam(); }
+    if (k.q) this.cam.yaw += dt * 1.6; if ((k.e && !this.playMode) || (k.r && this.playMode)) this.cam.yaw -= dt * 1.6;
+    if (this.playMode) this.updatePlayer(dt);
+    const cd = this.cam, cp = Math.cos(cd.pitch); let ty = this.heightAt(cd.x, cd.z);
+    if (this.camFocusY !== null) ty = this.camFocusY; else if (this.playMode) ty += 1.1;
     this.camera.position.set(cd.x + Math.sin(cd.yaw) * cp * cd.dist, ty + Math.sin(cd.pitch) * cd.dist, cd.z + Math.cos(cd.yaw) * cp * cd.dist);
     this.camera.lookAt(cd.x, ty, cd.z);
     if (this.speed > 0) { let rem = dt * this.speed; while (rem > 0) { const d = Math.min(0.2, rem); this.tick(d); rem -= d; } }
@@ -1023,6 +1136,15 @@ export class Game {
       m.makeRotationY(g.face || 0); m.scale(sv.set(sc, sc, sc)); m.setPosition(gx, y, gz);
       draw(g, gx, y, gz, sc, moving ? Math.sin(g.bob) * 0.75 : (g.state === 'queue' ? Math.sin(this.time * 1.5 + g.bob) * 0.05 : 0));
     }
+    const pl = this.player;
+    if (pl && (pl.state === 'player' || pl.state === 'queue') && n < cap) {
+      const qi = pl.state === 'queue' && pl.qobj ? Math.max(0, pl.qobj.queue.indexOf(pl)) : 0;
+      const px = pl.x + (pl.state === 'queue' ? ((qi % 4) - 1.5) * 0.35 : 0), pz = pl.z + (pl.state === 'queue' ? Math.floor(qi / 4) * 0.35 : 0);
+      const py = this.heightAt(px, pz) + 0.06 + (pl.moving ? Math.abs(Math.sin(pl.bob)) * 0.05 : 0);
+      m.makeRotationY(pl.face || 0); m.scale(sv.set(1.05, 1.05, 1.05)); m.setPosition(px, py, pz);
+      draw(pl, px, py, pz, 1.05, pl.moving ? Math.sin(pl.bob) * 0.8 : 0);
+      this.marker.visible = true; this.marker.position.set(px, py + 1.9 + Math.sin(this.time * 4) * 0.08, pz);
+    } else this.marker.visible = false;
     for (const f of this.flyers) {
       if (n >= cap) break;
       m.makeRotationFromEuler(eul.set(f.rx, f.ry, f.rz)); m.scale(sv.set(1, 1, 1)); m.setPosition(f.x, f.y, f.z);

@@ -125,3 +125,27 @@ td.n { font-variant-numeric: tabular-nums; text-align: right; } th.n { text-alig
   #goals { display: none; }
   .chip { min-width: 62px; padding: 4px 8px; } .chip b { font-size: 14px; }
 }
+
+/* 직접하기 / 폰 컨트롤 */
+#camBtns { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 6px; }
+#camBtns .btn { padding: 8px 12px; min-width: 42px; font-size: 16px; opacity: .92; }
+#confirm { position: fixed; left: 50%; transform: translateX(-50%); bottom: 150px; display: flex; gap: 8px; z-index: 6; }
+#confirm .btn { padding: 12px 20px; font-size: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+#play .pbars { position: fixed; left: 10px; top: 76px; width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+#play .pmoney { font-weight: 700; margin-bottom: 6px; font-size: 15px; }
+#play .prow { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 6px; }
+#play .pact { position: fixed; left: 50%; transform: translateX(-50%); bottom: 150px; padding: 14px 24px; font-size: 17px; z-index: 6; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+#play .joy { position: fixed; left: 28px; bottom: 34px; width: 150px; height: 150px; border-radius: 50%; border: 2px solid rgba(37,48,43,.55); background: rgba(253,252,248,.35); touch-action: none; }
+#play .knob { position: absolute; left: 47px; top: 47px; width: 56px; height: 56px; border-radius: 50%; background: rgba(47,125,107,.85); border: 2px solid #fff; pointer-events: none; }
+#play .prun { position: fixed; right: 28px; bottom: 120px; width: 92px; height: 92px; border-radius: 50%; font-size: 16px; touch-action: none; }
+#play .pexit { position: fixed; right: 10px; bottom: 10px; }
+#play .phint { position: fixed; left: 50%; transform: translateX(-50%); bottom: 12px; background: rgba(37,48,43,.82); color: #fff; padding: 5px 12px; border-radius: 8px; font-size: 12px; max-width: 60vw; text-align: center; }
+body.playing #bottom, body.playing .side, body.playing #goals, body.playing #cs, body.playing #confirm, body.playing #camBtns { display: none !important; }
+@media (pointer: coarse) {
+  .btn { padding: 11px 16px; }
+  .item { min-width: 118px; padding: 10px 12px; }
+  #tabs button { padding: 10px 16px; }
+  #camBtns .btn { padding: 12px 14px; }
+  #play .phint { display: none; }
+}
+@media (max-width: 760px) { #play .pbars { width: 170px; top: 64px; } #confirm { bottom: 190px; } #play .pact { bottom: 190px; } }

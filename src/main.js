@@ -48,7 +48,7 @@ let game, ui = {}, selectedObj = null;
 function boot() {
   const cv = $('#cv');
   game = new Game(cv, {
-    hud: updateHud, toast, sfx, select: onSelect, tool: onTool, cs: onCs,
+    hud: updateHud, toast, sfx, select: onSelect, tool: onTool, cs: onCs, play: onPlay, prompt: onPrompt,
     togglePause: () => setSpeed(game.speed === 0 ? (state.lastSpeed || 1) : 0),
     dayEnd: () => { autosave(); submitScoreSilent(); }
   });
@@ -82,12 +82,21 @@ function buildHud() {
   const mk = (id, key) => { const b = h('b', {}, '-'); const c = h('div', { class: 'chip' + (id === 'name' ? ' name' : '') }, h('small', { 'data-k': key }, key ? t(key) : ''), b); ui.chips[id] = { c, b, s: c.firstChild }; return c; };
   ui.top.append(mk('name', ''), mk('cash', 'top.cash'), mk('guests', 'top.guests'), mk('rating', 'top.rating'), mk('time', 'top.day'), ui.warn = h('button', { class: 'btn danger hide', onclick: () => { game.autoConnect(); updateHud(); } }), h('div', { class: 'spacer' }));
   ui.speed = h('div', { class: 'seg' }, ...[[0, '||'], [1, '1x'], [2, '2x'], [4, '4x']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => setSpeed(v), title: v === 0 ? t('top.pause') : '' }, l)));
-  ui.top.append(ui.speed, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
+  ui.playBtn = h('button', { class: 'btn pri', onclick: togglePlay }, t('play.enter'));
+  ui.top.append(ui.speed, ui.playBtn, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
   ui.bottom = h('div', { id: 'bottom' }, ui.hint = h('div', { id: 'hint', class: 'hide' }), ui.tabs = h('div', { id: 'tabs' }), ui.items = h('div', { id: 'items' }));
   ui.side = h('div', { class: 'side hide' });
   ui.goals = h('div', { id: 'goals', class: 'hide' });
   ui.cs = h('div', { id: 'cs', class: 'hide' });
-  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs);
+  ui.confirm = h('div', { id: 'confirm', class: 'hide' }, ui.confirmOk = h('button', { class: 'btn pri', onclick: () => game.act(false) }, ''),
+    ui.confirmRot = h('button', { class: 'btn', onclick: () => { game.rot = (game.rot + 1) % 4; } }, t('confirm.rotate')), h('button', { class: 'btn', onclick: () => game.setTool({ type: 'select' }) }, t('confirm.cancel')));
+  ui.camBtns = h('div', { id: 'camBtns' }, ...[['◀', () => game.rotateCam(Math.PI / 4)], ['▶', () => game.rotateCam(-Math.PI / 4)], ['▲', () => game.tiltCam(0.12)], ['▼', () => game.tiltCam(-0.12)], ['+', () => game.zoomCam(0.8)], ['−', () => game.zoomCam(1.25)]].map(([l, f]) => h('button', { class: 'btn', onclick: f }, l)));
+  ui.play = h('div', { id: 'play', class: 'hide' }, ui.bars = h('div', { class: 'pbars' }), ui.act = h('button', { class: 'btn pri pact hide', onclick: () => game.playerInteract() }, ''),
+    ui.joyEl = h('div', { class: 'joy' }, ui.knob = h('div', { class: 'knob' })), ui.runBtn = h('button', { class: 'btn prun' }, t('play.run')), h('button', { class: 'btn pexit', onclick: togglePlay }, t('play.exit')), h('div', { class: 'phint' }, t('play.hint')));
+  setupJoy(ui.joyEl, ui.knob);
+  ui.runBtn.addEventListener('pointerdown', (e) => { game.joy.run = true; ui.runBtn.setPointerCapture(e.pointerId); });
+  ui.runBtn.addEventListener('pointerup', () => { game.joy.run = false; }); ui.runBtn.addEventListener('pointercancel', () => { game.joy.run = false; });
+  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs, ui.confirm, ui.camBtns, ui.play);
   buildTabs();
 }
 function buildTabs() {
@@ -148,7 +157,7 @@ function buildItems() {
   }
   updateHint();
 }
-function onTool() { if (!game || !ui.items) return; buildItems(); }
+function onTool() { if (!game || !ui.items) return; buildItems(); updateConfirm(); }
 function updateHint() {
   if (!game || !ui.hint) return;
   const tl = game.tool; let msg = '';
@@ -179,6 +188,7 @@ function updateHud() {
   } else ui.goals.classList.add('hide');
   if (state.tab === 'park' && !document.activeElement?.matches?.('input')) buildItems();
   if (selectedObj) renderInfo(selectedObj, true);
+  if (game.playMode) renderPlayBars();
 }
 
 // ---------- 선택 정보 패널 ----------
@@ -380,5 +390,42 @@ async function showLeaderboard() {
   } catch (e) { body.replaceChildren(h('div', { class: 'empty' }, t(errKey(e)))); }
 }
 
+const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+function togglePlay() { if (game.playMode) game.exitPlay(); else { closeModal(); game.enterPlay(); } }
+function onPlay(on) {
+  document.body.classList.toggle('playing', on);
+  if (!ui.play) return;
+  ui.playBtn.textContent = on ? t('play.exit') : t('play.enter'); ui.play.classList.toggle('hide', !on);
+  if (on) { updateSpeedUi(); renderPlayBars(); } else onPrompt(null);
+  updateConfirm();
+}
+function onPrompt(info) {
+  if (!ui.act) return;
+  if (!info) { ui.act.classList.add('hide'); return; }
+  let label;
+  if (info.mode === 'cancel') label = t('play.cancelq');
+  else { const nm = info.o.type === 'coaster' ? t('n.coaster') + ' ' + info.o.name : t('n.' + info.o.type); label = (info.mode === 'ride' ? t('play.ride') : t('play.buy')) + ': ' + nm + ' (' + fmt(info.o.price) + ')'; }
+  ui.act.textContent = label; ui.act.classList.remove('hide');
+}
+function renderPlayBars() {
+  const p = game.player; if (!p || !ui.bars) return;
+  const row = (k, v) => h('div', { class: 'prow' }, h('span', {}, t(k)), bar(v, 100, v < 25));
+  ui.bars.replaceChildren(h('div', { class: 'pmoney' }, t('play.money') + ' ' + (p.money === Infinity ? '∞' : fmt(p.money))), row('play.happy', p.happy), row('play.hunger', p.hunger), row('play.thirst', p.thirst), row('play.toilet', p.toilet));
+}
+function setupJoy(el, knob) {
+  let id = null; const R = 55;
+  const set = (e) => { const r = el.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy); if (d > R) { dx = dx / d * R; dy = dy / d * R; } knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; game.joy.x = dx / R; game.joy.y = dy / R; };
+  el.addEventListener('pointerdown', (e) => { id = e.pointerId; el.setPointerCapture(id); set(e); e.preventDefault(); });
+  el.addEventListener('pointermove', (e) => { if (e.pointerId === id) set(e); });
+  const end = (e) => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; game.joy.x = game.joy.y = 0; };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+function updateConfirm() {
+  if (!ui.confirm || !game) return;
+  const tl = game.tool; const show = IS_TOUCH && !game.playMode && tl && ['place', 'coaster', 'bulldoze'].includes(tl.type);
+  ui.confirm.classList.toggle('hide', !show); if (!show) return;
+  ui.confirmOk.textContent = tl.type === 'bulldoze' ? t('tool.bulldoze') : (tl.type === 'coaster' ? t('cs.points') + ' +' : t('confirm.ok'));
+  ui.confirmRot.classList.toggle('hide', tl.type !== 'place');
+}
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#modal-root').firstChild && state.inGame && !$('.menu-card .logo')) closeModal(); });
 boot();
