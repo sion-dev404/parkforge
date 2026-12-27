@@ -140,7 +140,7 @@ function buildItems() {
       h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px' } }, ...[['×1.5', () => game.bulkPrice('mul', 1.5)], ['×2', () => game.bulkPrice('mul', 2)], ['×5', () => game.bulkPrice('mul', 5)], [t('price.max'), () => game.bulkPrice('max')], [t('price.reset'), () => game.bulkPrice('reset')]].map(([l, f]) => h('button', { class: 'btn', style: { padding: '6px 10px' }, onclick: () => { f(); sfx('ok'); buildItems(); } }, l))),
       h('div', { class: 'row' }, h('span', {}, t('price.illusion')), h('button', { class: 'btn' + (game.bargainAll ? ' pri' : ''), onclick: () => { game.bargainAll = !game.bargainAll; buildItems(); } }, game.bargainAll ? t('set.on') : t('set.off'))),
       h('small', { style: { color: 'var(--sub)', maxWidth: '240px' } }, t('price.illusion.desc'))));
-    box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.mood', Math.round(st.mood) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
+    box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.flight', Math.round(st.bestFlight || 0) + ' m'], ['stat.mood', Math.round(st.mood) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
   } else {
     const cat = CATEGORIES.find((c) => c.id === state.tab);
     for (const id of cat.items) {
@@ -209,6 +209,18 @@ function renderInfo(o, soft) {
   }
   if (o.hgt) ui.side.append(h('div', { class: 'field' }, h('label', {}, t('info.height') + ': ', h('b', { id: 'hv' }, o.hgt + ' m')),
     h('input', { type: 'range', min: 10, max: 1000, step: 10, value: o.hgt, oninput: (e) => { $('#hv').textContent = e.target.value + ' m'; }, onchange: (e) => { game.setHeight(o, +e.target.value); renderInfo(o); } })));
+  if (o.launch) {
+    const L = o.launch, isC = CAT[o.type].launcher === 'cannon', rng = h('b', {});
+    const upd = () => { rng.textContent = Math.round(game.aimRange(o)) + ' m'; };
+    const slider = (key, min, max, val, on) => { const lab = h('b', {}, val); return h('div', { style: { marginTop: '6px' } }, h('div', { class: 'kv' }, h('span', {}, t(key)), lab), h('input', { type: 'range', min, max, value: val, oninput: (e) => { on(+e.target.value); lab.textContent = e.target.value; upd(); } })); };
+    ui.side.append(h('div', { class: 'field' }, h('label', {}, t('aim.title')),
+      h('div', { class: 'btns' }, h('button', { class: 'btn' + (L.mode === 'sweep' ? ' pri' : ''), onclick: () => { L.mode = 'sweep'; renderInfo(o); } }, t('aim.sweep')), h('button', { class: 'btn' + (L.mode === 'aim' ? ' pri' : ''), onclick: () => { L.mode = 'aim'; renderInfo(o); } }, t('aim.manual'))),
+      ...(L.mode === 'aim' ? [slider('aim.yaw', 0, 359, Math.round(L.yaw), (v) => { L.yaw = v; })] : []),
+      slider('aim.power', 5, 100, Math.round(L.power), (v) => { L.power = v; }),
+      ...(isC ? [slider('aim.pitch', 15, 80, Math.round(L.pitch), (v) => { L.pitch = v; })] : []),
+      h('div', { class: 'kv' }, h('span', {}, t('aim.range')), rng)));
+    upd();
+  }
   const btns = h('div', { class: 'btns' });
   if (o.kind === 'ride') btns.append(h('button', { class: 'btn', onclick: () => { o.open = !o.open; renderInfo(o); } }, t('info.toggle')));
   if (o.type !== 'gate') btns.append(h('button', { class: 'btn danger', onclick: () => { game.removeObject(o); sfx('del'); toast(t('build.sold')); } }, t('info.sell')));

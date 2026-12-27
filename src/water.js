@@ -52,7 +52,7 @@ function wedgeRoof(p, r, h, y, c1, c2, n = 8) {
 }
 
 export function buildWater(type, opts = {}) {
-  const Gp = new THREE.Group(); let update = () => {}; let focus = null; const _fv = new THREE.Vector3();
+  const Gp = new THREE.Group(); let update = () => {}; let focus = null; let setAim = null, muzzle = null; const _fv = new THREE.Vector3();
   const H = Math.max(10, opts.height || 100);
   switch (type) {
     case 'slidetower': {
@@ -218,7 +218,50 @@ export function buildWater(type, opts = {}) {
       A(Gp, box(0.5, 0.12, 1.2), 0xfaf3df, 0.2, 0.3, 0.3, { ry: 0.5 });
       break;
     }
+    case 'cannon': {
+      A(Gp, box(6, 0.3, 6), 0xcfc7b4, 0, 0.15, 0);
+      A(Gp, cyl(2.5, 2.7, 0.5, 8), DARK, 0, 0.55, 0);
+      A(Gp, cyl(1.7, 1.9, 0.9, 8), STEEL, 0, 1.0, 0);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; A(Gp, box(0.35, 0.2, 0.9), i % 2 ? 0xe4572e : GOLD, Math.cos(a) * 2.2, 0.82, Math.sin(a) * 2.2, { ry: -a }); }
+      const yawG = new THREE.Group(); yawG.position.y = 1.5; Gp.add(yawG);
+      A(yawG, box(0.45, 1.6, 1.4), STEEL, -1.15, 0.5, 0); A(yawG, box(0.45, 1.6, 1.4), STEEL, 1.15, 0.5, 0);
+      const pitchG = new THREE.Group(); pitchG.position.y = 0.9; yawG.add(pitchG);
+      A(pitchG, cyl(0.28, 0.28, 2.6, 6), STEEL, 0, 0, 0, { rz: Math.PI / 2 });
+      const barrelG = new THREE.Group(); pitchG.add(barrelG);
+      A(barrelG, cyl(0.95, 1.1, 5.0, 10), 0xe4572e, 0, 0, 1.8, { rx: Math.PI / 2 });
+      for (const z of [0.7, 2.3]) A(barrelG, cyl(1.0, 1.0, 0.3, 10), CREAM, 0, 0, z, { rx: Math.PI / 2 });
+      A(barrelG, cyl(1.12, 1.12, 0.4, 10), GOLD, 0, 0, 4.3, { rx: Math.PI / 2 });
+      A(barrelG, sph(1.15), DARK, 0, 0, -0.8);
+      const tip = new THREE.Object3D(); tip.position.set(0, 0, 4.3); barrelG.add(tip);
+      A(Gp, box(1.8, 0.25, 1.4), 0x2e86ab, 0, 0.45, 2.7); A(Gp, box(0.1, 2.4, 0.1), DARK, 2.5, 1.5, 2.5); A(Gp, box(1.3, 0.8, 0.05), PAL[2], 3.2, 2.4, 2.5);
+      setAim = (yaw, pitch, rec) => { yawG.rotation.y = yaw - Gp.rotation.y; pitchG.rotation.x = -pitch; barrelG.position.z = -(rec || 0) * 0.8; };
+      muzzle = () => { tip.updateWorldMatrix(true, false); tip.getWorldPosition(_fv); return { x: _fv.x, y: _fv.y, z: _fv.z }; };
+      break;
+    }
+    case 'trampoline': {
+      A(Gp, box(8, 0.3, 8), 0xe8e2d0, 0, 0.15, 0);
+      for (const [x, z, w, d] of [[0, 3.6, 7.6, 0.5], [0, -3.6, 7.6, 0.5], [3.6, 0, 0.5, 7.6], [-3.6, 0, 0.5, 7.6]]) A(Gp, box(w, 0.9, d), 0x2e86ab, x, 0.7, z);
+      const pad = A(Gp, box(6.6, 0.14, 6.6), 0x2b2f36, 0, 0.95, 0);
+      for (let i = -2; i <= 2; i++) { A(Gp, box(6.62, 0.15, 0.25), i % 2 ? GOLD : 0xe4572e, 0, 0.96, i * 1.3); A(Gp, box(0.25, 0.15, 6.62), i % 2 ? GOLD : 0xe4572e, i * 1.3, 0.97, 0); }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) A(Gp, box(0.18, 4.6, 0.18), STEEL, sx * 3.6, 2.6, sz * 3.6);
+      for (const [x, z, w, d] of [[0, 3.6, 7.2, 0.06], [0, -3.6, 7.2, 0.06], [3.6, 0, 0.06, 7.2], [-3.6, 0, 0.06, 7.2]]) A(Gp, box(w, 2.6, d), 0xbfe6f7, x, 3.0, z, { m: { transparent: true, opacity: 0.22 }, noShadow: true });
+      const jumpers = [];
+      for (let i = 0; i < 4; i++) { const j = new THREE.Group(); A(j, box(0.4, 0.55, 0.3), PAL[i], 0, 0.3, 0); A(j, sph(0.2), 0xf1c9a5, 0, 0.78, 0); A(j, box(0.12, 0.4, 0.12), PAL[i], -0.28, 0.4, 0); A(j, box(0.12, 0.4, 0.12), PAL[i], 0.28, 0.4, 0); Gp.add(j); jumpers.push(j); }
+      update = (t, run) => { pad.position.y = 0.95 + (run ? Math.sin(t * 8) * 0.12 : 0); jumpers.forEach((j, i) => { j.visible = run; const ph = t * 4.2 + i * 1.7; j.position.set(Math.cos(i * 1.6) * 1.8, 1.0 + Math.abs(Math.sin(ph)) * 3.2, Math.sin(i * 1.6) * 1.8); j.rotation.z = Math.sin(ph) * 0.4; }); };
+      break;
+    }
+    case 'lake': {
+      A(Gp, box(12, 0.6, 12), 0xbfb8a6, 0, 0.3, 0);
+      const geo = new THREE.PlaneGeometry(11.2, 11.2, 14, 14); geo.rotateX(-Math.PI / 2); geo.userData.own = true;
+      const water = new THREE.Mesh(geo, mat(0x1ea7e8, { transparent: true, opacity: 0.9, roughness: 0.2 })); water.position.y = 0.62; water.receiveShadow = true; Gp.add(water);
+      const pos = geo.attributes.position; const base = Float32Array.from(pos.array);
+      for (const [r, c] of [[4.9, 0xfaf3df], [3.7, 0xe4572e], [2.5, 0xfaf3df], [1.3, 0xe4572e]]) A(Gp, cyl(r, r, 0.05, 28), c, 0, 0.72, 0, { noShadow: true });
+      for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; A(Gp, sph(0.22), i % 2 ? 0xe4572e : 0xfaf3df, Math.cos(a) * 5.4, 0.75, Math.sin(a) * 5.4); }
+      A(Gp, box(0.12, 3.2, 0.12), DARK, -5.7, 2.0, -5.7); A(Gp, box(1.6, 0.9, 0.06), 0xe4572e, -4.9, 3.2, -5.7);
+      update = (t) => { const arr = pos.array; for (let i = 0; i < arr.length; i += 3) arr[i + 1] = Math.sin(base[i] * 0.9 + t * 1.6) * 0.05 + Math.sin(base[i + 2] * 0.8 - t * 1.3) * 0.05; pos.needsUpdate = true; };
+      break;
+    }
     default: return null;
   }
-  return { group: Gp, update, focus };
+  return { group: Gp, update, focus, setAim, muzzle };
 }

@@ -49,6 +49,7 @@ export class Game {
     this.initGuests();
     this.initOverlay();
     this.marker = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 4), new THREE.MeshBasicMaterial({ color: 0xffd23f })); this.marker.rotation.x = Math.PI; this.marker.visible = false; this.scene.add(this.marker);
+    this.initFx();
     this.playMode = false; this.player = null; this.joy = { x: 0, y: 0, run: false }; this.camFocusY = null; this.camY = null; this.nearby = null; this.promptKey = '';
     this.bindInput();
     this.bfsPrev = new Int32Array(N * N); this.bfsSeen = new Int32Array(N * N); this.bfsStamp = 0; this.bfsQ = new Int32Array(N * N);
@@ -72,7 +73,7 @@ export class Game {
     this.cash = this.mode === 'sandbox' ? 0 : (o.startCash ?? 30000);
     this.day = 1; this.tod = 0.1; this.speed = 1;
     this.ticket = 8; this.staff = { jan: 0, mech: 0 };
-    this.stats = { income: 0, expense: 0, dayIncome: 0, dayExpense: 0, totalGuests: 0, rating: 40, happy: 60, clean: 100, appeal: 0, mood: 60 };
+    this.stats = { income: 0, expense: 0, dayIncome: 0, dayExpense: 0, totalGuests: 0, rating: 40, happy: 60, clean: 100, appeal: 0, mood: 60, bestFlight: 0 };
     this.litter = 0; this.goalDone = {}; this.mechTimer = 0; this.sec = 0;
     this.spawnMult = o.spawnMult ?? 1;
     this.selected = null; this.cs = null; this.csLine.visible = false; this.csPts.clear(); this.setTool(null);
@@ -198,7 +199,7 @@ export class Game {
     this.refreshTerrain(); this.rebuildPathMesh();
     const model = buildModel(type, { height: hgt });
     const o = { id: this.nextId++, type, kind: c.k, x, z, r, f, price: extra?.price ?? c.price ?? 0, open: true,
-      queue: [], riding: [], state: 'idle', timer: 0, runT: 0, broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost, hgt, bargain: !!c.bargain, access: [], model,
+      queue: [], riding: [], state: 'idle', timer: 0, runT: 0, broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost, hgt, bargain: !!c.bargain, launch: extra?.launch || (c.launcher ? { mode: 'sweep', yaw: 0, power: 70, pitch: 45 } : null), access: [], model,
       cap: st.cap, dur: st.dur, exc: st.exc, int: st.int, nau: st.nau };
     model.group.position.set((f.x + f.w / 2) * TS, L * HU, (f.z + f.d / 2) * TS);
     model.group.rotation.y = r * Math.PI / 2;
@@ -379,11 +380,33 @@ export class Game {
     if (o.model) { const p = o.model.group.position; return { x: p.x, y: p.y + ((o.hgt || 0) > 0 ? Math.min(o.hgt * 0.5, 40) : 3), z: p.z }; }
     return null;
   }
+  // ---------- 발사·비행·착수 물리 ----------
+  aimYaw(o) { const L = o.launch; return L.mode === 'sweep' ? (this.time * 0.6 + o.id * 1.7) : L.yaw * Math.PI / 180; }
+  simRange(v, pitch, h0) {
+    let x = 0, y = h0, vx = Math.cos(pitch) * v, vy = Math.sin(pitch) * v; const dt = 0.02;
+    for (let i = 0; i < 3000; i++) { vy = Math.max(-45, vy - 9.8 * dt); vx *= Math.exp(-0.12 * dt); x += vx * dt; y += vy * dt; if (y <= 0.5) break; }
+    return x;
+  }
+  aimRange(o) {
+    const L = o.launch, cn = CAT[o.type].launcher === 'cannon'; const pitch = (cn ? L.pitch : Math.min(L.pitch, 35)) * Math.PI / 180;
+    const sp = (cn ? 6 : 4) + L.power * 0.24 * (cn ? 1 : 0.8); const h0 = cn ? 5.3 : (o.hgt || 0) + 1.5;
+    return this.simRange(sp, pitch, h0) + (cn ? Math.cos(pitch) * 4.3 : 0);
+  }
   launchGuest(o, g) {
-    const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
+    const c = CAT[o.type]; const L = o.launch || { mode: 'sweep', yaw: 0, power: 60, pitch: 40 }; const cn = c.launcher === 'cannon';
+    const p = o.model.group.position; let ox = p.x, oy = p.y + (o.hgt || 0) + 1.5, oz = p.z, vx, vy, vz;
+    if (c.trampoline) { oy = p.y + 1.4; vx = (Math.random() - 0.5) * 3; vz = (Math.random() - 0.5) * 3; vy = 11 + Math.random() * 5; }
+    else {
+      const yaw = this.aimYaw(o) + (Math.random() - 0.5) * 0.34, pitch = (cn ? L.pitch : Math.min(L.pitch, 35)) * Math.PI / 180 + (Math.random() - 0.5) * 0.04;
+      const sp = ((cn ? 6 : 4) + L.power * 0.24 * (cn ? 1 : 0.8)) * (1 + (Math.random() - 0.5) * 0.26);
+      if (cn && o.model.muzzle) { const m = o.model.muzzle(); ox = m.x; oy = m.y; oz = m.z; }
+      vx = Math.sin(yaw) * Math.cos(pitch) * sp; vz = Math.cos(yaw) * Math.cos(pitch) * sp; vy = Math.sin(pitch) * sp;
+      if (cn) o.recoil = 1;
+    }
     g.state = 'fly'; g.goal = null; g.path = []; g.ntx = -1; g.hide = false;
-    this.flyers.push({ g, x: p.x, y: p.y + o.hgt, z: p.z, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 12, vz: Math.sin(a) * sp, rx: 0, ry: a, rz: 0, wx: (Math.random() - 0.5) * 9, wz: (Math.random() - 0.5) * 9, b: 0 });
-    if (this.time - (this.lastFlingToast || -99) > 8) { this.lastFlingToast = this.time; this.cb.toast?.(t('toast.fling')); }
+    this.flyers.push({ g, x: ox, y: oy, z: oz, x0: ox, z0: oz, vx, vy, vz, rx: 0, ry: Math.atan2(vx, vz), rz: 0, wx: (Math.random() - 0.5) * 9, wz: (Math.random() - 0.5) * 9, b: 0 });
+    if (!cn && !c.trampoline && this.time - (this.lastFlingToast || -99) > 8) { this.lastFlingToast = this.time; this.cb.toast?.(t('toast.fling')); }
+    if (cn) { this.cb.sfx?.('del'); this.spawnSplash(ox, oy, oz, 6, 0.4); }
   }
   updateFlyers(dt) {
     const L = N * TS - 1;
@@ -392,21 +415,52 @@ export class Game {
       f.vy = Math.max(-45, f.vy - 9.8 * dt); const drag = Math.exp(-0.12 * dt); f.vx *= drag; f.vz *= drag;
       f.x = clamp(f.x + f.vx * dt, 1, L); f.z = clamp(f.z + f.vz * dt, 1, L); f.y += f.vy * dt;
       f.rx += f.wx * dt; f.rz += f.wz * dt;
-      const gy = this.heightAt(f.x, f.z);
-      if (f.y <= gy + 0.15) {
-        f.y = gy + 0.15;
-        if (f.vy < -4 && f.b < 3) { f.vy = -f.vy * 0.38; f.vx *= 0.65; f.vz *= 0.65; f.wx *= 0.6; f.wz *= 0.6; f.b++; }
-        else {
-          const g = f.g; this.flyers.splice(i, 1);
-          if (g.isPlayer) { g.state = 'player'; g.x = f.x; g.z = f.z; g.happy = Math.min(100, g.happy + 12); this.cb.toast?.(t('play.landed')); continue; }
-          const cx = Math.floor(f.x / TS), cz = Math.floor(f.z / TS); let best = -1, bd = 1e9;
-          for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) { const x = cx + dx, z = cz + dz; if (inMap(x, z) && this.path[ti(x, z)]) { const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = ti(x, z); } } }
-          if (best < 0) { g.dead = true; continue; }
-          g.tx = best % N; g.tz = (best / N) | 0; g.x = (g.tx + 0.5) * TS; g.z = (g.tz + 0.5) * TS; g.ntx = -1; g.state = 'walk';
-          g.happy = Math.min(100, g.happy + 12); g.thought = t('thought.fun'); g.thoughtT = 4;
-        }
-      }
+      const tx = Math.floor(f.x / TS), tz = Math.floor(f.z / TS); const oid = inMap(tx, tz) ? this.occ[ti(tx, tz)] : 0; const ob = oid ? this.objs.get(oid) : null;
+      const lake = ob && ob.type === 'lake', wet = ob && (lake || ob.type === 'wavepool' || ob.type === 'splash'), tramp = ob && ob.type === 'trampoline';
+      const gy = this.heightAt(f.x, f.z) + (wet ? 0.5 : tramp ? 0.9 : 0.15);
+      if (f.y > gy) continue;
+      f.y = gy;
+      if (tramp && f.b < 14) { f.vy = Math.max(7, -f.vy * 0.96); f.vx *= 0.7; f.vz *= 0.7; f.wx = (Math.random() - 0.5) * 10; f.wz = (Math.random() - 0.5) * 10; f.b++; continue; }
+      if (wet) { this.spawnSplash(f.x, gy, f.z, lake ? 28 : 14, lake ? 1.2 : 0.8); this.landFlight(i, f, lake ? ob : null, true); continue; }
+      if (f.vy < -4 && f.b < 3) { f.vy = -f.vy * 0.38; f.vx *= 0.65; f.vz *= 0.65; f.wx *= 0.6; f.wz *= 0.6; f.b++; continue; }
+      this.landFlight(i, f, null, false);
     }
+  }
+  nearestFree(x, z) {
+    const cx = Math.floor(x / TS), cz = Math.floor(z / TS); let best = null, bd = 1e9;
+    for (let dz = -10; dz <= 10; dz++) for (let dx = -10; dx <= 10; dx++) { const a = cx + dx, b = cz + dz; if (!inMap(a, b) || this.occ[ti(a, b)]) continue; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = [a, b]; } }
+    return best ? { x: (best[0] + 0.5) * TS, z: (best[1] + 0.5) * TS } : { x, z };
+  }
+  landFlight(i, f, lakeObj, wet) {
+    const g = f.g; this.flyers.splice(i, 1);
+    const dist = Math.hypot(f.x - (f.x0 ?? f.x), f.z - (f.z0 ?? f.z)); let bonus = 0, bull = false;
+    if (lakeObj) { const cx = (lakeObj.f.x + lakeObj.f.w / 2) * TS, cz = (lakeObj.f.z + lakeObj.f.d / 2) * TS; bull = Math.hypot(f.x - cx, f.z - cz) < 2.4; bonus = Math.round((30 + dist * 4) * (bull ? 3 : 1)); this.earn(bonus); }
+    if (dist > (this.stats.bestFlight || 0)) this.stats.bestFlight = dist;
+    g.happy = Math.min(100, g.happy + (lakeObj ? 25 : wet ? 18 : 12));
+    if (g.isPlayer) {
+      const p = this.nearestFree(f.x, f.z); g.x = p.x; g.z = p.z; g.state = 'player';
+      this.cb.toast?.(t('play.flight', { d: Math.round(dist) }) + (lakeObj ? ' · ' + (bull ? t('play.bullseye', { n: bonus }) : t('play.splashok', { n: bonus })) : ''));
+      return;
+    }
+    const cx = Math.floor(f.x / TS), cz = Math.floor(f.z / TS); let best = -1, bd = 1e9;
+    for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) { const x = cx + dx, z = cz + dz; if (inMap(x, z) && this.path[ti(x, z)]) { const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = ti(x, z); } } }
+    if (best < 0) { g.dead = true; return; }
+    g.tx = best % N; g.tz = (best / N) | 0; g.x = (g.tx + 0.5) * TS; g.z = (g.tz + 0.5) * TS; g.ntx = -1; g.state = 'walk';
+    g.thought = t('thought.fun'); g.thoughtT = 4;
+  }
+  // 물보라 입자
+  initFx() {
+    this.fxMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.14, 0), new THREE.MeshBasicMaterial({ color: 0xbfe9ff, transparent: true, opacity: 0.85 }), 600);
+    this.fxMesh.frustumCulled = false; this.fxMesh.count = 0; this.scene.add(this.fxMesh); this.fx = []; this._fm = new THREE.Matrix4();
+  }
+  spawnSplash(x, y, z, n = 16, p = 1) {
+    for (let i = 0; i < n && this.fx.length < 600; i++) { const a = Math.random() * 6.28, s = (1.5 + Math.random() * 3.5) * p; this.fx.push({ x, y, z, vx: Math.cos(a) * s * 0.6, vy: (4 + Math.random() * 7) * p, vz: Math.sin(a) * s * 0.6, life: 0.9 + Math.random() * 0.6 }); }
+  }
+  updateFx(dt) {
+    const m = this._fm; let n = 0;
+    for (let i = this.fx.length - 1; i >= 0; i--) { const q = this.fx[i]; q.life -= dt; if (q.life <= 0) { this.fx.splice(i, 1); continue; } q.vy -= 9.8 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; }
+    for (const q of this.fx) { const s = Math.min(1, q.life * 2); m.makeScale(s, s, s).setPosition(q.x, q.y, q.z); this.fxMesh.setMatrixAt(n++, m); }
+    this.fxMesh.count = n; this.fxMesh.instanceMatrix.needsUpdate = true;
   }
   separateGuests(dt) {
     const pl = this.player;
@@ -448,37 +502,55 @@ export class Game {
     this.objGroup.add(model.group); o.model = model; this.changed(); return true;
   }
   buildWaterpark() {
-    const mid = Math.floor(N / 2);
+    const mid = Math.floor(N / 2); const rows = [9, 24, 39];
     for (let z = 1; z <= N - 3; z++) this.setPath(mid, z, 1);
-    const rows = [10, 24, 38];
     for (const rz of rows) for (let x = 2; x <= N - 3; x++) this.setPath(x, rz, 1);
     this.rebuildPathMesh(); this.recomputeAccess();
-    const order = ['slidetower', 'orb', 'wavepool', 'burger', 'slidetower', 'splash', 'drink', 'orb', 'icecream', 'wavepool', 'toilet', 'slidetower', 'souvenir', 'orb', 'splash'];
-    let k = 0, built = 0;
-    for (const rz of rows) for (const side of [0, 1]) {
+    // [길 z, 방향(0=길 북쪽, 2=길 남쪽), 놓을 순서]
+    const plan = [
+      [9, 0, ['slidetower', 'orb', 'wavepool', 'burger', 'slidetower', 'drink', 'orb']],
+      [9, 2, ['cannon', 'trampoline', 'cannon', 'icecream', 'toilet', 'cannon', 'souvenir', 'cannon', 'trampoline']],
+      [24, 0, ['lake', 'trampoline', 'lake', 'trampoline', 'lake', 'trampoline']],
+      [24, 2, ['trampoline', 'lake', 'splash', 'lake', 'trampoline', 'lake', 'splash']],
+      [39, 0, ['cannon', 'cannon', 'trampoline', 'cannon', 'wavepool', 'cannon', 'splash', 'cannon']],
+      [39, 2, ['slidetower', 'orb', 'slidetower', 'wavepool', 'burger', 'orb', 'drink', 'toilet']]
+    ];
+    const PRICE = { orb: 999, slidetower: 60, cannon: 120, trampoline: 30, wavepool: 40, splash: 25, burger: 20, drink: 15, icecream: 18, souvenir: 40 };
+    const lakes = [], cannons = []; let built = 0;
+    for (const [rz, r, list] of plan) {
       let x = 2;
-      while (x < N - 3) {
-        const type = order[k % order.length]; const c = CAT[type]; const r = side === 0 ? 0 : 2;
-        const f = this.footprint(type, 0, 0, r); const z = side === 0 ? rz - f.d : rz + 1;
-        if (x <= mid && x + f.w > mid) { x = mid + 1; continue; }
-        if (z >= 0 && z + f.d < N && x + f.w <= N - 2 && this.canPlace(type, x, z, r)) {
-          const hgt = c.hgt ? Math.round(rnd(0.6, 1) * (type === 'orb' ? 900 : 700) / 10) * 10 : 0;
-          const o = this.addObject(type, x, z, r, { height: hgt || undefined }, true);
-          if (o) { built++; if (type === 'orb') o.price = 999; else if (c.hgt) o.price = 40; else if (c.k === 'ride') o.price = Math.min(c.maxPrice || 20, 12); k++; x += f.w + 1; continue; }
+      for (const type of list) {
+        const c = CAT[type]; const f = this.footprint(type, 0, 0, r); const z = r === 0 ? rz - f.d : rz + 1;
+        for (; x < N - 2; x++) {
+          if (x <= mid && x + f.w > mid) { x = mid; continue; }
+          if (z >= 0 && z + f.d < N && x + f.w <= N - 2 && this.canPlace(type, x, z, r)) break;
         }
-        x++;
+        if (x >= N - 2) break;
+        const hgt = c.hgt ? (type === 'orb' ? Math.round(rnd(120, 300) / 10) * 10 : Math.round(rnd(50, 110) / 10) * 10) : undefined;
+        const o = this.addObject(type, x, z, r, { height: hgt }, true);
+        if (o) { built++; if (PRICE[type] !== undefined) o.price = PRICE[type]; if (type === 'lake') lakes.push(o); if (type === 'cannon') cannons.push(o); }
+        x += f.w + 1;
       }
+    }
+    // 대포가 가장 가까운 호수를 겨냥하도록 방향·세기를 계산
+    for (const cn of cannons) {
+      const cx = (cn.f.x + cn.f.w / 2) * TS, cz = (cn.f.z + cn.f.d / 2) * TS; let best = null, bd = 1e9;
+      for (const lk of lakes) { const lx = (lk.f.x + lk.f.w / 2) * TS, lz = (lk.f.z + lk.f.d / 2) * TS; const d = Math.hypot(lx - cx, lz - cz); if (d < bd) { bd = d; best = [lx, lz]; } }
+      if (!best) continue;
+      const yaw = Math.atan2(best[0] - cx, best[1] - cz) * 180 / Math.PI, pitch = 45, target = bd - Math.cos(pitch * Math.PI / 180) * 4.3;
+      let lo = 6, hi = 30; for (let i = 0; i < 14; i++) { const mv = (lo + hi) / 2; if (this.simRange(mv, pitch * Math.PI / 180, 5.3) < target) lo = mv; else hi = mv; }
+      cn.launch = { mode: 'aim', yaw: ((yaw % 360) + 360) % 360, power: clamp(Math.round(((lo + hi) / 2 - 6) / 0.24), 5, 100), pitch };
     }
     // 빈 칸 장식
     let n = 0;
     for (const rz of rows) for (let x = 3; x < N - 3; x += 2) for (const dz of [-1, 1]) {
       const z = rz + dz; if (!inMap(x, z) || this.occ[ti(x, z)] || this.path[ti(x, z)]) continue;
-      const tp = ['palm', 'parasol', 'palm', 'flower', 'lamp'][(n++) % 5]; this.addObject(tp, x, z, 0, null, true);
+      this.addObject(['palm', 'parasol', 'palm', 'flower', 'lamp'][(n++) % 5], x, z, 0, null, true);
     }
-    this.refreshTerrain(); this.rebuildPathMesh(); this.recomputeAccess(); this.syncStaff();
-    this.ticket = 15; this.staff.jan = 6; this.staff.mech = 6; this.syncStaff();
-    for (let i = 0; i < 90; i++) { const g = this.spawnGuest(); g.stay = rnd(300, 900); this.guests.push(g); }
-    this.cam = { x: N, z: N * 1.1, yaw: 0.6, pitch: 0.55, dist: 420 };
+    this.refreshTerrain(); this.rebuildPathMesh(); this.recomputeAccess();
+    this.ticket = 20; this.bargainAll = true; this.staff.jan = 8; this.staff.mech = 8; this.syncStaff();
+    for (let i = 0; i < 150; i++) { const gu = this.spawnGuest(); gu.stay = rnd(300, 900); this.guests.push(gu); }
+    this.cam = { x: N, z: N * 1.0, yaw: 0.6, pitch: 0.6, dist: 120 };
     return built;
   }
   makeStation(o) {
@@ -724,9 +796,10 @@ export class Game {
       o.timer -= dt; o.runT += dt;
       if (o.timer <= 0) {
         const acc = o.access[0];
-        const fling = CAT[o.type]?.hgt ? Math.min(0.5, o.hgt / 1800) : 0;
+        const lc = CAT[o.type]?.launcher; const fling = lc === 'cannon' ? 1 : (CAT[o.type]?.hgt ? Math.min(0.7, 0.25 + o.hgt / 1500) : 0);
         for (const g of o.riding) {
-          if (fling && Math.random() < fling && this.flyers.length < 300) { this.launchGuest(o, g); continue; }
+          if (CAT[o.type]?.trampoline && this.flyers.length < 600) { this.launchGuest(o, g); continue; }
+          if (fling && Math.random() < fling && this.flyers.length < 600) { this.launchGuest(o, g); continue; }
           g.state = g.isPlayer ? 'player' : 'walk'; g.goal = null; g.path = []; g.ntx = -1; g.ride = null;
           if (acc !== undefined) { g.tx = acc % N; g.tz = (acc / N) | 0; g.x = (g.tx + 0.5) * TS + rnd(-0.4, 0.4); g.z = (g.tz + 0.5) * TS; } else if (!g.isPlayer) g.dead = true;
           const over = Math.max(0, o.int - g.tol);
@@ -1103,13 +1176,14 @@ export class Game {
     this.camera.lookAt(cd.x, ty, cd.z);
     if (this.speed > 0) { let rem = dt * this.speed; while (rem > 0) { const d = Math.min(0.2, rem); this.tick(d); rem -= d; } }
     this.updateHover();
-    this.animate();
+    this.animate(dt); this.updateFx(dt);
     this.updateLighting();
     this.renderer.render(this.scene, this.camera);
   }
-  animate() {
+  animate(dt = 0.016) {
     for (const o of this.objs.values()) {
       if (o.model) o.model.update(this.time + o.id * 3, o.state === 'run' && !o.broken);
+      if (o.model?.setAim && o.launch) { o.recoil = Math.max(0, (o.recoil || 0) - dt * 3); o.model.setAim(this.aimYaw(o), o.launch.pitch * Math.PI / 180, o.recoil); }
       if (o.type === 'coaster') {
         const an = o.an; const s = o.state === 'run' ? arcAtTime(an, Math.min(o.runT, an.rideTime)) : 0;
         o.train.cars.forEach((car, i) => placeCar(car, an, s - i * 1.75));
@@ -1184,7 +1258,7 @@ export class Game {
     for (const o of this.objs.values()) {
       if (o.type === 'gate') continue;
       if (o.type === 'coaster') coasters.push({ nodes: o.nodes, color: o.color, price: o.price, name: o.name, open: o.open });
-      else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0, o.hgt || 0]);
+      else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0, o.hgt || 0, o.launch || 0]);
     }
     let hs = ''; for (let i = 0; i < this.heights.length; i++) hs += String.fromCharCode(48 + this.heights[i]);
     let ps = ''; for (let i = 0; i < this.path.length; i++) ps += String(this.path[i] || 0);
@@ -1198,7 +1272,7 @@ export class Game {
     for (let i = 0; i < this.heights.length && i < d.hs.length; i++) this.heights[i] = clamp(d.hs.charCodeAt(i) - 48, 0, MAXH);
     for (let i = 0; i < this.path.length; i++) this.path[i] = Math.min(5, +d.ps[i] || 0);
     this.refreshTerrain(); this.rebuildPathMesh();
-    for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4], height: a[6] || undefined }, true); if (o) o.open = a[5] !== 0; }
+    for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4], height: a[6] || undefined, launch: a[7] || undefined }, true); if (o) o.open = a[5] !== 0; }
     for (const c of d.coasters || []) { const o = this.addCoaster(c.nodes, c.color, c.price, c.name, true); if (o) o.open = c.open !== false; }
     this.rebuildPathMesh(); this.recomputeAccess(); this.syncStaff();
     if (d.cam) this.cam = { ...d.cam };
