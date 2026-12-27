@@ -22,7 +22,7 @@ const KIND_COLOR = { ride: '#2e86ab', shop: '#e4572e', scenery: '#3fa34d', tool:
 
 // ---------- 효과음 ----------
 let audio = null;
-const prefs = Object.assign({ sound: true, shadows: true, quality: 'high' }, JSON.parse(localStorage.getItem('pf_prefs') || '{}'));
+const prefs = Object.assign({ sound: true, shadows: true, quality: 'high', maxGuests: 1500 }, JSON.parse(localStorage.getItem('pf_prefs') || '{}'));
 function sfx(kind) {
   if (!prefs.sound) return;
   try {
@@ -52,7 +52,7 @@ function boot() {
     togglePause: () => setSpeed(game.speed === 0 ? (state.lastSpeed || 1) : 0),
     dayEnd: () => { autosave(); submitScoreSilent(); }
   });
-  game.opt = { shadows: prefs.shadows, quality: prefs.quality }; game.applyOptions();
+  game.opt = { shadows: prefs.shadows, quality: prefs.quality }; game.maxGuests = prefs.maxGuests; game.applyOptions();
   buildHud();
   game.start();
   loadConfig();
@@ -119,7 +119,7 @@ function buildItems() {
   } else if (state.tab === 'park') {
     const st = game.stats;
     box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', {}, t('top.ticket')), h('b', { id: 'tick-v' }, fmt(game.ticket))),
-      h('input', { type: 'range', min: 0, max: 40, value: game.ticket, oninput: (e) => { game.ticket = +e.target.value; $('#tick-v').textContent = fmt(game.ticket); } })));
+      h('input', { type: 'range', min: 0, max: 2000, step: 5, value: game.ticket, oninput: (e) => { game.ticket = +e.target.value; $('#tick-v').textContent = fmt(game.ticket); } })));
     box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
   } else {
     const cat = CATEGORIES.find((c) => c.id === state.tab);
@@ -288,12 +288,13 @@ function showSettings(after) {
   const sound = h('select', { onchange: (e) => { prefs.sound = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.sound }, t('set.on')), h('option', { value: 0, selected: !prefs.sound }, t('set.off')));
   const sh = h('select', { onchange: (e) => { prefs.shadows = e.target.value === '1'; savePrefs(); game.opt.shadows = prefs.shadows; game.applyOptions(); } }, h('option', { value: 1, selected: prefs.shadows }, t('set.on')), h('option', { value: 0, selected: !prefs.shadows }, t('set.off')));
   const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
+  const mg = h('select', { onchange: (e) => { prefs.maxGuests = +e.target.value; savePrefs(); game.maxGuests = prefs.maxGuests; } }, ...[700, 1500, 3000, 6000].map((v) => h('option', { value: v, selected: v === prefs.maxGuests }, v.toLocaleString())));
   const msg = h('div', { class: 'note ok' });
   const save = h('button', { class: 'btn pri', onclick: async () => {
     const n = nick.value.trim(); localStorage.setItem('pf_nick', n); if (!n) return;
     try { await api.ensurePlayer(n); msg.textContent = t('toast.saved'); } catch (e) { msg.textContent = t(errKey(e)); }
   } }, t('set.save'));
-  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q)));
+  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q), field(t('set.maxguests'), mg)));
 }
 function savePrefs() { localStorage.setItem('pf_prefs', JSON.stringify(prefs)); }
 

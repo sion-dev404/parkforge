@@ -10,7 +10,7 @@ const ti = (x, z) => z * N + x;                  // 타일 인덱스
 const inMap = (x, z) => x >= 0 && z >= 0 && x < N && z < N;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
-const MAX_GUESTS = 700;
+const MAX_GUESTS = 6000;
 
 export class Game {
   constructor(canvas, cb) {
@@ -40,7 +40,7 @@ export class Game {
     this.keys = {};
     this.tool = null;
     this.rot = 0;
-    this.brush = 1; this.placeH = 120;
+    this.brush = 1; this.placeH = 120; this.maxGuests = 1500; this.flyers = [];
     this.time = 0;
     this.objs = new Map();
     this.initTerrain(); buildBackdrop(this.scene);
@@ -61,7 +61,7 @@ export class Game {
     this.occ = new Int32Array(N * N);
     this.path = new Uint8Array(N * N);
     this.heights = new Uint8Array((N + 1) * (N + 1));
-    this.guests = []; this.walkers = [];
+    this.guests = []; this.walkers = []; this.flyers = [];
     this.mode = o.mode || 'career';
     this.parkName = o.name || t('park.default');
     this.cash = this.mode === 'sandbox' ? 0 : (o.startCash ?? 30000);
@@ -203,6 +203,34 @@ export class Game {
     this.objs.set(o.id, o);
     this.recomputeAccess(); this.changed();
     return o;
+  }
+  launchGuest(o, g) {
+    const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
+    g.state = 'fly'; g.goal = null; g.path = []; g.ntx = -1; g.hide = false;
+    this.flyers.push({ g, x: p.x, y: p.y + o.hgt, z: p.z, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 12, vz: Math.sin(a) * sp, rx: 0, ry: a, rz: 0, wx: (Math.random() - 0.5) * 9, wz: (Math.random() - 0.5) * 9, b: 0 });
+    if (this.time - (this.lastFlingToast || -99) > 8) { this.lastFlingToast = this.time; this.cb.toast?.(t('toast.fling')); }
+  }
+  updateFlyers(dt) {
+    const L = N * TS - 1;
+    for (let i = this.flyers.length - 1; i >= 0; i--) {
+      const f = this.flyers[i];
+      f.vy = Math.max(-45, f.vy - 9.8 * dt); const drag = Math.exp(-0.12 * dt); f.vx *= drag; f.vz *= drag;
+      f.x = clamp(f.x + f.vx * dt, 1, L); f.z = clamp(f.z + f.vz * dt, 1, L); f.y += f.vy * dt;
+      f.rx += f.wx * dt; f.rz += f.wz * dt;
+      const gy = this.heightAt(f.x, f.z);
+      if (f.y <= gy + 0.15) {
+        f.y = gy + 0.15;
+        if (f.vy < -4 && f.b < 3) { f.vy = -f.vy * 0.38; f.vx *= 0.65; f.vz *= 0.65; f.wx *= 0.6; f.wz *= 0.6; f.b++; }
+        else {
+          const g = f.g; this.flyers.splice(i, 1);
+          const cx = Math.floor(f.x / TS), cz = Math.floor(f.z / TS); let best = -1, bd = 1e9;
+          for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) { const x = cx + dx, z = cz + dz; if (inMap(x, z) && this.path[ti(x, z)]) { const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = ti(x, z); } } }
+          if (best < 0) { g.dead = true; continue; }
+          g.tx = best % N; g.tz = (best / N) | 0; g.x = (g.tx + 0.5) * TS; g.z = (g.tz + 0.5) * TS; g.ntx = -1; g.state = 'walk';
+          g.happy = Math.min(100, g.happy + 12); g.thought = t('thought.fun'); g.thoughtT = 4;
+        }
+      }
+    }
   }
   separateGuests(dt) {
     // 손님끼리 겹치지 않도록 밀어냄 (공간 해시 + 위치 보정)
@@ -449,7 +477,7 @@ export class Game {
       if (g.wait > 90) { const q = g.qobj; if (q) { const i = q.queue.indexOf(g); if (i >= 0) q.queue.splice(i, 1); } g.state = 'walk'; g.happy -= 4; g.goal = null; }
       return;
     }
-    if (g.state === 'riding') return;
+    if (g.state === 'riding' || g.state === 'fly') return;
     if (g.state === 'busy') { g.timer -= dt; if (g.timer <= 0) { g.state = 'walk'; g.hide = false; } return; }
     if (!staff) {
       g.hunger -= dt * 0.22; g.thirst -= dt * 0.32; g.toilet -= dt * 0.17; g.stay -= dt;
@@ -518,7 +546,9 @@ export class Game {
       o.timer -= dt; o.runT += dt;
       if (o.timer <= 0) {
         const acc = o.access[0];
+        const fling = CAT[o.type]?.hgt ? Math.min(0.5, o.hgt / 1800) : 0;
         for (const g of o.riding) {
+          if (fling && Math.random() < fling && this.flyers.length < 300) { this.launchGuest(o, g); continue; }
           g.state = 'walk'; g.goal = null; g.path = []; g.ntx = -1;
           if (acc !== undefined) { g.tx = acc % N; g.tz = (acc / N) | 0; g.x = (g.tx + 0.5) * TS + rnd(-0.4, 0.4); g.z = (g.tz + 0.5) * TS; } else g.dead = true;
           const over = Math.max(0, o.int - g.tol);
@@ -546,7 +576,7 @@ export class Game {
     for (const o of this.objs.values()) if (o.kind === 'ride') this.updateRide(o, dt);
     for (let i = this.guests.length - 1; i >= 0; i--) { const g = this.guests[i]; this.updateGuest(g, dt, false); if (g.dead) this.guests.splice(i, 1); }
     for (const w of this.walkers) this.updateGuest(w, dt, true);
-    this.separateGuests(dt);
+    this.separateGuests(dt); this.updateFlyers(dt);
     let bins = 0; for (const o of this.objs.values()) if (o.type === 'bin') bins++;
     this.litter = Math.max(0, this.litter - dt * (0.12 * this.staff.jan + 0.01 * bins));
     this.mechTimer += dt;
@@ -570,7 +600,7 @@ export class Game {
     const variety = Math.min(100, types.size * 12 + rides * 6);
     const target = clamp(st.happy * 0.45 + st.clean * 0.2 + variety * 0.25 + Math.min(100, deco * 0.8) * 0.1, 0, 100);
     st.rating += (target - st.rating) * 0.08;
-    const cap = Math.min(MAX_GUESTS, 8 + appeal * 6);
+    const cap = Math.min(this.maxGuests, 8 + appeal * 6);
     if (this.guests.length < cap && appeal > 0 && this.objs.size > 1) {
       const priceF = clamp(1.5 - this.ticket / (8 + appeal * 1.4), 0.05, 1.3);
       const rate = 0.022 * Math.pow(appeal, 0.85) * (0.4 + st.rating / 70) * priceF * this.spawnMult;
@@ -899,24 +929,31 @@ export class Game {
         o.train.cars.forEach((car, i) => placeCar(car, an, s - i * 1.75));
       }
     }
-    let n = 0; const m = this._m, L = this._l, R = this._r, col = this._c, sv = this._s; const all = [...this.guests, ...this.walkers];
-    const parts = this.gParts;
+    let n = 0; const m = this._m, L = this._l, Rm = this._r, col = this._c, sv = this._s; const all = [...this.guests, ...this.walkers];
+    const parts = this.gParts, cap = MAX_GUESTS + 40; const eul = this._e || (this._e = new THREE.Euler());
+    const draw = (g, gx, y, gz, sc, swing) => {
+      for (const p of parts) {
+        if (p.hx !== undefined) { L.makeTranslation(p.hx, p.hy, 0); Rm.makeRotationX(swing * p.sw); L.multiply(Rm); Rm.multiplyMatrices(m, L); p.mesh.setMatrixAt(n, Rm); }
+        else p.mesh.setMatrixAt(n, m);
+        const hex = p.c === 'shirt' ? (g.sick > 0 ? 0x9ac46a : g.shirt) : g[p.c];
+        p.mesh.setColorAt(n, col.setHex(hex));
+      }
+      n++;
+    };
     for (const g of all) {
-      if (g.state === 'riding' || g.hide || n >= MAX_GUESTS + 40) continue;
+      if (g.state === 'riding' || g.state === 'fly' || g.hide || n >= cap) continue;
       const qi = g.state === 'queue' && g.qobj ? Math.max(0, g.qobj.queue.indexOf(g)) : 0;
       const gx = g.x + (g.state === 'queue' ? ((qi % 4) - 1.5) * 0.35 : 0), gz = g.z + (g.state === 'queue' ? Math.floor(qi / 4) * 0.35 : 0);
       const moving = g.ntx >= 0;
       const y = this.heightAt(gx, gz) + 0.06 + (moving ? Math.abs(Math.sin(g.bob)) * 0.05 : 0);
       const sc = g.staff ? 1.12 : 0.9 + (g.off + 0.45) * 0.22;
       m.makeRotationY(g.face || 0); m.scale(sv.set(sc, sc, sc)); m.setPosition(gx, y, gz);
-      const swing = moving ? Math.sin(g.bob) * 0.75 : (g.state === 'queue' ? Math.sin(this.time * 1.5 + g.bob) * 0.05 : 0);
-      for (const p of parts) {
-        if (p.hx !== undefined) { L.makeTranslation(p.hx, p.hy, 0); R.makeRotationX(swing * p.sw); L.multiply(R); R.multiplyMatrices(m, L); p.mesh.setMatrixAt(n, R); }
-        else p.mesh.setMatrixAt(n, m);
-        const hex = p.c === 'shirt' ? (g.sick > 0 ? 0x9ac46a : g.shirt) : g[p.c];
-        p.mesh.setColorAt(n, col.setHex(hex));
-      }
-      n++;
+      draw(g, gx, y, gz, sc, moving ? Math.sin(g.bob) * 0.75 : (g.state === 'queue' ? Math.sin(this.time * 1.5 + g.bob) * 0.05 : 0));
+    }
+    for (const f of this.flyers) {
+      if (n >= cap) break;
+      m.makeRotationFromEuler(eul.set(f.rx, f.ry, f.rz)); m.scale(sv.set(1, 1, 1)); m.setPosition(f.x, f.y, f.z);
+      draw(f.g, f.x, f.y, f.z, 1, Math.sin(this.time * 14) * 1.1);
     }
     for (const p of parts) { p.mesh.count = n; p.mesh.instanceMatrix.needsUpdate = true; if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true; }
   }
