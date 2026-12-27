@@ -61,7 +61,7 @@ export function analyze(nodes, groundAt) {
   const Tm = new Float32Array(n + 1);
   for (let i = 0; i < n; i++) Tm[i + 1] = Tm[i] + ds / Math.max(0.5, (v[i] + v[(i + 1) % n]) * 0.5);
   // 평점
-  let maxV = 0, maxG = 1, minG = 1, airT = 0, drops = 0, descent = 0, maxLat = 0;
+  let maxV = 0, maxG = 1, minG = 1, airT = 0, drops = 0, descent = 0, maxLat = 0; const gArr = new Float32Array(n), latArr = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     maxV = Math.max(maxV, v[i]);
     const dT = Tg[(i + 2) % n].clone().sub(Tg[(i - 2 + n) % n]).divideScalar(ds * 4);
@@ -69,7 +69,7 @@ export function analyze(nodes, groundAt) {
     const gf = a.dot(Up[i]) / GRAV;
     maxG = Math.max(maxG, gf); minG = Math.min(minG, gf);
     if (gf < 0.35 && v[i] > 4) airT += ds / v[i];
-    const lat = Math.abs(a.dot(Rt[i])) / GRAV; maxLat = Math.max(maxLat, lat);
+    const lat = Math.abs(a.dot(Rt[i])) / GRAV; maxLat = Math.max(maxLat, lat); gArr[i] = gf; latArr[i] = lat;
     const dy = P[(i + 1) % n].y - P[i].y;
     if (dy < -0.05) descent += -dy; else { if (descent > 3) drops++; descent = 0; }
   }
@@ -80,56 +80,114 @@ export function analyze(nodes, groundAt) {
   const exc = THREE.MathUtils.clamp(1 + maxV * 0.2 + height * 0.1 + drops * 0.7 + airT * 0.6 + len / 140, 1, 10);
   const int = THREE.MathUtils.clamp(0.4 + (maxG - 1) * 0.9 + Math.max(0, -minG) * 0.8 + maxLat * 0.7 + maxV * 0.12, 0.5, 10);
   const nau = THREE.MathUtils.clamp(rideTime / 24 + int * 0.35 + airT * 0.3, 0.5, 10);
-  return { pts: P, T: Tg, R: Rt, U: Up, v, Tm, n, ds, len, rideTime, ip,
+  return { pts: P, T: Tg, R: Rt, U: Up, v, Tm, n, ds, len, rideTime, ip, gArr, latArr,
     stats: { len, maxV, height, maxG, drops, airT, exc: +exc.toFixed(1), int: +int.toFixed(1), nau: +nau.toFixed(1), stalls, minY } };
+}
+
+// ---- 트랙 메시 (둥근 관 레일, 척추 빔, 침목, 체인, X자 보강 강철 지지탑) ----
+const _BOX = new THREE.BoxGeometry(1, 1, 1);
+const _Y = new THREE.Vector3(0, 1, 0);
+
+function tubeGeo(an, off, drop, r, sides = 6) {
+  const { pts, R, U, n } = an; const pos = [], idx = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], rr = R[i], uu = U[i];
+    const cx = p.x + rr.x * off + uu.x * drop, cy = p.y + rr.y * off + uu.y * drop, cz = p.z + rr.z * off + uu.z * drop;
+    for (let k = 0; k < sides; k++) { const a = (k / sides) * Math.PI * 2, c = Math.cos(a) * r, s = Math.sin(a) * r; pos.push(cx + rr.x * c + uu.x * s, cy + rr.y * c + uu.y * s, cz + rr.z * c + uu.z * s); }
+  }
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; for (let s = 0; s < sides; s++) { const s2 = (s + 1) % sides; const a = i * sides + s, b = i * sides + s2, c2 = j * sides + s, d = j * sides + s2; idx.push(a, c2, b, b, c2, d); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  return geo;
 }
 
 export function buildTrackMesh(an, color, groundAt) {
   const G = new THREE.Group();
   const { pts, R, U, n } = an;
-  // 레일 2개 + 중심 빔
-  const rails = [[-0.42, 0, 0.07, color], [0.42, 0, 0.07, color], [0, -0.28, 0.1, 0x3d4650]];
-  for (const [off, drop, r, c] of rails) {
-    const pos = [], idx = [];
-    for (let i = 0; i < n; i++) {
-      const p = pts[i], rr = R[i], uu = U[i];
-      const cx = p.x + rr.x * off + uu.x * drop, cy = p.y + rr.y * off + uu.y * drop, cz = p.z + rr.z * off + uu.z * drop;
-      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pos.push(cx + rr.x * a * r + uu.x * b * r, cy + rr.y * a * r + uu.y * b * r, cz + rr.z * a * r + uu.z * b * r);
-    }
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      for (let s = 0; s < 4; s++) { const s2 = (s + 1) % 4; const a = i * 4 + s, b = i * 4 + s2, c2 = j * 4 + s, d = j * 4 + s2; idx.push(a, c2, b, b, c2, d); }
-    }
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, mat(c, { side: THREE.DoubleSide })); m.castShadow = true; G.add(m);
-  }
-  // 침목
-  const step = Math.max(1, Math.round(1.1 / an.ds));
-  const count = Math.floor(n / step);
-  const sl = new THREE.InstancedMesh(new THREE.BoxGeometry(1.1, 0.07, 0.16), mat(0x3d4650), count);
-  sl.castShadow = true;
+  // 레일 2개(밝은 색) + 척추 빔(어두운 색)
+  const rails = [[-0.45, 0.02, 0.085, color, 6], [0.45, 0.02, 0.085, color, 6], [0, -0.3, 0.13, 0x3d4650, 6]];
+  for (const [off, drop, r, c, sd] of rails) { const m = new THREE.Mesh(tubeGeo(an, off, drop, r, sd), mat(c, { side: THREE.DoubleSide })); m.castShadow = true; m.receiveShadow = true; G.add(m); }
   const mtx = new THREE.Matrix4(), bas = new THREE.Matrix4();
-  for (let k = 0; k < count; k++) { const i = k * step; bas.makeBasis(R[i], U[i], an.T[i]); mtx.copy(bas).setPosition(pts[i].x + U[i].x * -0.08, pts[i].y + U[i].y * -0.08, pts[i].z + U[i].z * -0.08); sl.setMatrixAt(k, mtx); }
+  // 침목(레일과 척추를 잇는 가로대)
+  const step = Math.max(1, Math.round(0.9 / an.ds)); const count = Math.floor(n / step);
+  const sl = new THREE.InstancedMesh(_BOX, mat(0x3d4650), count); sl.castShadow = true;
+  const sc = new THREE.Vector3(1.0, 0.06, 0.12);
+  for (let k = 0; k < count; k++) { const i = k * step; bas.makeBasis(R[i], U[i], an.T[i]); bas.scale(sc); bas.setPosition(pts[i].x - U[i].x * 0.1, pts[i].y - U[i].y * 0.1, pts[i].z - U[i].z * 0.1); sl.setMatrixAt(k, bas); }
   G.add(sl);
-  // 지지대
-  const sup = []; const sstep = Math.max(1, Math.round(3.2 / an.ds));
-  for (let i = 0; i < n; i += sstep) { const gy = groundAt(pts[i].x / TS, pts[i].z / TS, true); const h = pts[i].y - 0.35 - gy; if (h > 0.5) sup.push([pts[i].x, gy, pts[i].z, h]); }
-  const pm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.13, 1, 6), mat(0xcfc7b4), Math.max(1, sup.length));
-  pm.castShadow = true;
-  sup.forEach((s, k) => { mtx.makeScale(1, s[3], 1).setPosition(s[0], s[1] + s[3] / 2, s[2]); pm.setMatrixAt(k, mtx); });
-  pm.count = sup.length; G.add(pm);
+  // 리프트 체인(오르막 구간)
+  const chain = []; for (let i = 0; i < an.ip; i += Math.max(1, Math.round(0.34 / an.ds))) { const j = (i + 1) % n; if ((pts[j].y - pts[i].y) / an.ds > 0.22) chain.push(i); }
+  if (chain.length) {
+    const cm = new THREE.InstancedMesh(_BOX, mat(0x22262c), chain.length); const cs = new THREE.Vector3(0.14, 0.06, 0.2);
+    chain.forEach((i, k) => { bas.makeBasis(R[i], U[i], an.T[i]); bas.scale(cs); bas.setPosition(pts[i].x + U[i].x * -0.14, pts[i].y + U[i].y * -0.14, pts[i].z + U[i].z * -0.14); cm.setMatrixAt(k, bas); });
+    G.add(cm);
+  }
+  // 강철 지지탑: 기둥 2개 + 상단 빔 + 수평/X자 보강 + 받침판
+  const mem = []; // [ax,ay,az,bx,by,bz,thick]
+  const sstep = Math.max(1, Math.round(3.6 / an.ds));
+  for (let i = 0; i < n; i += sstep) {
+    const p = pts[i], gy = groundAt(p.x / TS, p.z / TS, true), top = p.y - 0.5, h = top - gy; if (h < 0.7) continue;
+    let lx = R[i].x, lz = R[i].z; const ll = Math.hypot(lx, lz) || 1; lx /= ll; lz /= ll;
+    const wt = 0.62, wb = wt + Math.min(1.4, h * 0.05);
+    const A = [p.x + lx * wt, top, p.z + lz * wt], B = [p.x - lx * wt, top, p.z - lz * wt];
+    const A0 = [p.x + lx * wb, gy, p.z + lz * wb], B0 = [p.x - lx * wb, gy, p.z - lz * wb];
+    const th = h > 12 ? 0.22 : 0.16;
+    mem.push([...A0, ...A, th], [...B0, ...B, th], [...A, ...B, 0.12]);
+    mem.push([p.x, top, p.z, p.x - U[i].x * 0.3, p.y - U[i].y * 0.3, p.z - U[i].z * 0.3, 0.12]);
+    const lv = Math.max(1, Math.round(h / 2.4));
+    const at = (P0, P1, f) => [P0[0] + (P1[0] - P0[0]) * f, P0[1] + (P1[1] - P0[1]) * f, P0[2] + (P1[2] - P0[2]) * f];
+    for (let k = 0; k < lv; k++) {
+      const f0 = k / lv, f1 = (k + 1) / lv;
+      const a0 = at(A0, A, f0), a1 = at(A0, A, f1), b0 = at(B0, B, f0), b1 = at(B0, B, f1);
+      if (k > 0) mem.push([...a0, ...b0, 0.09]);
+      mem.push([...a0, ...b1, 0.07], [...b0, ...a1, 0.07]);
+    }
+    mem.push([p.x + lx * (wb + 0.35), gy + 0.06, p.z + lz * (wb + 0.35), p.x + lx * (wb - 0.35), gy + 0.06, p.z + lz * (wb - 0.35), 0.5], [p.x - lx * (wb + 0.35), gy + 0.06, p.z - lz * (wb + 0.35), p.x - lx * (wb - 0.35), gy + 0.06, p.z - lz * (wb - 0.35), 0.5]);
+  }
+  if (mem.length) {
+    const sm = new THREE.InstancedMesh(_BOX, mat(0xe6e1d2), mem.length); sm.castShadow = true; sm.receiveShadow = true;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), ps = new THREE.Vector3();
+    mem.forEach((m, k) => { a.set(m[0], m[1], m[2]); b.set(m[3], m[4], m[5]); d.subVectors(b, a); const L = Math.max(0.01, d.length()); q.setFromUnitVectors(_Y, d.divideScalar(L)); s.set(m[6], L, m[6]); ps.addVectors(a, b).multiplyScalar(0.5); mtx.compose(ps, q, s); sm.setMatrixAt(k, mtx); });
+    G.add(sm);
+  }
   return G;
 }
 
+// ---- 열차 (차체, 좌석, 안전바, 바퀴, 탑승객) ----
+const _G = {};
+const geo = (k, f) => _G[k] || (_G[k] = f());
 export function buildTrain(color) {
   const T = new THREE.Group(); const cars = [];
+  const dark = mat(0x2b2f36), steel = mat(0x8a929c), bar = mat(0xf2c230), skin = mat(0xf0c8a0);
+  const gShell = geo('shell', () => new THREE.BoxGeometry(1.32, 0.3, 1.55));
+  const gChas = geo('chas', () => new THREE.BoxGeometry(1.1, 0.12, 1.6));
+  const gSeat = geo('seat', () => new THREE.BoxGeometry(0.98, 0.1, 0.46));
+  const gBack = geo('back', () => new THREE.BoxGeometry(0.98, 0.5, 0.1));
+  const gHead = geo('head', () => new THREE.BoxGeometry(0.4, 0.2, 0.12));
+  const gBar = geo('bar', () => new THREE.CylinderGeometry(0.035, 0.035, 0.96, 6).rotateZ(Math.PI / 2));
+  const gWheel = geo('wheel', () => new THREE.CylinderGeometry(0.15, 0.15, 0.08, 10).rotateZ(Math.PI / 2));
+  const gNose = geo('nose', () => new THREE.ConeGeometry(0.72, 0.9, 4).rotateX(Math.PI / 2).rotateZ(Math.PI / 4));
+  const gHeadR = geo('headr', () => new THREE.SphereGeometry(0.12, 8, 6));
+  const gBody = geo('bodyr', () => new THREE.BoxGeometry(0.24, 0.3, 0.16));
+  const shirts = [0xe94f4f, 0x3b7bd8, 0x45a860, 0xf2b533, 0xa86bd1, 0xeb7bb0, 0x2fb5a8];
+  const add = (c, g, m, x, y, z, shadow = true) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = shadow; c.add(o); return o; };
   for (let i = 0; i < 4; i++) {
-    const c = new THREE.Group();
-    const bodyColor = i === 0 ? 0xfaf3df : color;
-    const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.45, 1.5), mat(bodyColor)); b.position.y = 0.28; b.castShadow = true; c.add(b);
-    const s = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.45, 0.25), mat(0x2b2f36)); s.position.set(0, 0.7, -0.5); c.add(s);
-    const s2 = s.clone(); s2.position.z = 0.15; c.add(s2);
-    if (i === 0) { const nose = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.3, 0.4), mat(color)); nose.position.set(0, 0.2, 0.9); c.add(nose); }
+    const c = new THREE.Group(); const first = i === 0;
+    const body = mat(first ? 0xfaf3df : color), accent = mat(color);
+    add(c, gChas, dark, 0, 0.05, 0);
+    add(c, gShell, body, 0, 0.27, 0);
+    add(c, gShell, accent, 0, 0.27 + 0.01, 0).scale.set(1.01, 0.18, 0.55);
+    if (first) { const nose = add(c, gNose, accent, 0, 0.26, 1.1); nose.scale.set(0.95, 0.5, 1); }
+    for (const z of [-0.42, 0.32]) {
+      add(c, gSeat, dark, 0, 0.47, z, false); add(c, gBack, dark, 0, 0.72, z - 0.2, false); add(c, gHead, accent, 0, 1.03, z - 0.2, false);
+      add(c, gBar, bar, 0, 0.62, z + 0.28, false);
+    }
+    for (const x of [-0.45, 0.45]) for (const z of [-0.55, 0.55]) add(c, gWheel, steel, x, -0.04, z, false);
+    add(c, new THREE.BoxGeometry(0.12, 0.1, 0.3), dark, 0, 0.12, -0.95, false);
+    const riders = new THREE.Group();
+    for (const z of [-0.42, 0.32]) for (const x of [-0.25, 0.25]) {
+      const sh = mat(shirts[(i * 3 + (x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)) % shirts.length]);
+      add(riders, gBody, sh, x, 0.72, z - 0.1, false); add(riders, gHeadR, skin, x, 0.98, z - 0.1, false);
+    }
+    c.add(riders); c.userData.riders = riders; riders.visible = false;
     T.add(c); cars.push(c);
   }
   return { group: T, cars };

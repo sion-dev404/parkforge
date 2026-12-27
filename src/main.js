@@ -48,7 +48,7 @@ let game, ui = {}, selectedObj = null;
 function boot() {
   const cv = $('#cv');
   game = new Game(cv, {
-    hud: updateHud, toast, sfx, select: onSelect, tool: onTool, cs: onCs, play: onPlay, prompt: onPrompt,
+    hud: updateHud, pov: (on) => { ui.povbar.classList.toggle('hide', !on); ui.povbar.textContent = t('pov.exit'); }, toast, sfx, select: onSelect, tool: onTool, cs: onCs, play: onPlay, prompt: onPrompt,
     togglePause: () => setSpeed(game.speed === 0 ? (state.lastSpeed || 1) : 0),
     dayEnd: () => { autosave(); submitScoreSilent(); }
   });
@@ -98,7 +98,8 @@ function buildHud() {
   ui.runBtn.addEventListener('pointerdown', (e) => { game.joy.run = true; ui.runBtn.setPointerCapture(e.pointerId); });
   ui.runBtn.addEventListener('pointerup', () => { game.joy.run = false; }); ui.runBtn.addEventListener('pointercancel', () => { game.joy.run = false; });
   ui.rotate = h('div', { id: 'rotate', onclick: () => ui.rotate.classList.add('dismissed') }, t('hint.rotate'));
-  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs, ui.confirm, ui.camBtns, ui.play, ui.rotate);
+  ui.povbar = h('button', { id: 'povbar', class: 'btn hide', onclick: () => game.setPov(null) }, t('pov.exit'));
+  ui0.append(ui.povbar, ui.top, ui.bottom, ui.side, ui.goals, ui.cs, ui.confirm, ui.camBtns, ui.play, ui.rotate);
   buildTabs();
 }
 function buildTabs() {
@@ -199,10 +200,12 @@ function updateHud() {
 }
 
 // ---------- 선택 정보 패널 ----------
-function onSelect(o) { if (!ui.side) return; selectedObj = o; if (!o) ui.side.classList.add('hide'); else renderInfo(o); }
+function onSelect(o) { if (!ui.side) return; selectedObj = o; if (!o || (game.ed && game.ed.o !== o)) game.edSelect(null); if (!o) ui.side.classList.add('hide'); else renderInfo(o); }
 function bar(v, max = 10, warn = false) { return h('div', { class: 'bar' + (warn ? ' warn' : '') }, h('i', { style: { width: Math.min(100, v / max * 100) + '%' } })); }
 function renderInfo(o, soft) {
   if (!game.objs.has(o.id)) { ui.side.classList.add('hide'); selectedObj = null; return; }
+  if (soft && o.type === 'coaster' && ui.side.dataset.oid === String(o.id) && !ui.side.classList.contains('hide')) { const q = $('#info-dyn'); if (q) { fillDyn(q, o); return; } }
+  ui.side.dataset.oid = String(o.id);
   if (soft && ui.side.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
     const q = $('#info-dyn'); if (q) fillDyn(q, o); return;
   }
@@ -210,6 +213,7 @@ function renderInfo(o, soft) {
   const name = o.type === 'coaster' ? `${t('n.coaster')} ${o.name}` : t('n.' + o.type);
   ui.side.append(h('h3', {}, name, h('button', { class: 'x', onclick: () => { game.selected = null; onSelect(null); } }, '×')));
   const dyn = h('div', { id: 'info-dyn' }); ui.side.append(dyn); fillDyn(dyn, o);
+  if (o.type === 'coaster') ui.side.append(coasterTools(o));
   if (o.kind === 'ride' || o.kind === 'shop') {
     const max = Math.max(game.priceCap(o), o.price);
     ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, step: max > 200 ? 10 : 1, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
@@ -254,6 +258,47 @@ function fillDyn(el, o) {
   if (o.hgt) el.append(kv(t('info.height'), o.hgt + ' m'));
   if (o.bargain) el.append(h('div', { class: 'note ok' }, t('info.bargain')));
   if (CAT[o.type]?.up) el.append(kv(t('info.upkeep'), fmt(CAT[o.type].up + (o.hgt || 0) * 0.15)));
+}
+
+
+// ---------- 코스터 도구: 프로필 그래프, 탑승 시점, 노드 편집 ----------
+function profileChart(o) {
+  const an = o.an, W = 236, H = 84, cv = h('canvas', { width: W * 2, height: H * 2, style: { width: W + 'px', height: H + 'px', display: 'block', background: '#f4f6f4', borderRadius: '6px' } });
+  const c = cv.getContext('2d'); c.scale(2, 2);
+  const n = an.n, X = (i) => (i / n) * (W - 8) + 4;
+  let maxY = 1, minY = 1e9; for (let i = 0; i < n; i++) { maxY = Math.max(maxY, an.pts[i].y); minY = Math.min(minY, an.pts[i].y); }
+  const Yh = (y) => H - 6 - ((y - minY) / Math.max(1, maxY - minY)) * (H - 16);
+  c.fillStyle = '#cfe0d0'; c.beginPath(); c.moveTo(X(0), H - 4); for (let i = 0; i < n; i += 2) c.lineTo(X(i), Yh(an.pts[i].y)); c.lineTo(X(n - 1), H - 4); c.closePath(); c.fill();
+  const mv = Math.max(...an.v), line = (arr, f, col) => { c.strokeStyle = col; c.lineWidth = 1.4; c.beginPath(); for (let i = 0; i < n; i += 2) { const y = f(arr[i]); if (i === 0) c.moveTo(X(i), y); else c.lineTo(X(i), y); } c.stroke(); };
+  line(an.v, (v) => H - 6 - (v / mv) * (H - 16), '#2f7fd0');
+  const gy = (g) => H - 6 - ((Math.max(-2, Math.min(5, g)) + 2) / 7) * (H - 16);
+  c.setLineDash([3, 3]); c.strokeStyle = '#9aa'; c.beginPath(); c.moveTo(4, gy(1)); c.lineTo(W - 4, gy(1)); c.stroke(); c.setLineDash([]);
+  line(an.gArr, gy, '#d94a4a');
+  return h('div', { class: 'field' }, h('label', {}, t('prof.title')), cv,
+    h('div', { class: 'legend' }, h('span', { style: { color: '#6a9a70' } }, t('prof.height')), h('span', { style: { color: '#2f7fd0' } }, t('prof.speed')), h('span', { style: { color: '#d94a4a' } }, t('prof.g'))));
+}
+function coasterTools(o) {
+  const box = h('div', { class: 'cstools' });
+  box.append(profileChart(o));
+  box.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { game.setPov(o); toast(t('pov.hint')); } }, t('pov.btn'))));
+  const ed = game.ed && game.ed.o === o ? game.ed : null;
+  if (!ed) { box.append(h('div', { class: 'btns' }, h('button', { class: 'btn pri', onclick: () => { game.edSelect(o, 1); renderInfo(o); } }, t('ed.open')))); return box; }
+  const redo = () => renderInfo(o);
+  const run = (op) => () => { if (game.edNode(o, game.ed.idx, op)) sfx('tick'); redo(); };
+  const nd = o.nodes[ed.idx];
+  const btn = (label, fn, cls = '') => h('button', { class: 'btn ' + cls, onclick: fn }, label);
+  const hm = (k) => (k > 0 ? '+' : '') + (k * HU).toFixed(1) + 'm';
+  box.append(h('div', { class: 'field edit' },
+    h('label', {}, t('ed.title')),
+    h('div', { class: 'kv' }, h('span', {}, t('ed.node', { i: ed.idx + 1, n: o.nodes.length })), h('span', {}, (nd[2] * HU).toFixed(1) + ' m')),
+    h('div', { class: 'btns' }, btn('◀', () => { game.edSelect(o, (ed.idx + o.nodes.length - 1) % o.nodes.length); redo(); }), btn('▶', () => { game.edSelect(o, (ed.idx + 1) % o.nodes.length); redo(); })),
+    h('div', { class: 'sub' }, t('ed.height')),
+    h('div', { class: 'btns' }, ...[-4, -1, 1, 4].map((k) => btn(hm(k), run({ dh: k })))),
+    h('div', { class: 'sub' }, t('ed.move')),
+    h('div', { class: 'btns' }, btn(t('ed.w'), run({ dx: -1 })), btn(t('ed.n'), run({ dz: -1 })), btn(t('ed.s'), run({ dz: 1 })), btn(t('ed.e'), run({ dx: 1 }))),
+    h('div', { class: 'btns' }, btn(t('ed.ins') + ' (' + (COASTER_NODE_COST) + ')', run({ ins: true })), btn(t('ed.del'), run({ del: true }), 'danger'), btn(t('ed.close'), () => { game.edSelect(null); redo(); })),
+    h('div', { class: 'note' }, t('ed.hint'))));
+  return box;
 }
 
 // ---------- 코스터 설계 패널 ----------
@@ -328,7 +373,7 @@ function showSettings(after) {
   const nick = h('input', { type: 'text', maxlength: 20, value: auth.get()?.name || localStorage.getItem('pf_nick') || '' });
   const sound = h('select', { onchange: (e) => { prefs.sound = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.sound }, t('set.on')), h('option', { value: 0, selected: !prefs.sound }, t('set.off')));
   const sh = h('select', { onchange: (e) => { prefs.shadows = e.target.value === '1'; savePrefs(); game.opt.shadows = prefs.shadows; game.applyOptions(); } }, h('option', { value: 1, selected: prefs.shadows }, t('set.on')), h('option', { value: 0, selected: !prefs.shadows }, t('set.off')));
-  const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
+  const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'mid', selected: prefs.quality === 'mid' }, t('set.q.mid')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
   const mg = h('select', { onchange: (e) => { prefs.maxGuests = +e.target.value; savePrefs(); game.maxGuests = prefs.maxGuests; } }, ...[700, 1500, 3000, 6000].map((v) => h('option', { value: v, selected: v === prefs.maxGuests }, v.toLocaleString())));
   const fsSel = h('select', { onchange: (e) => { prefs.fullscreen = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.fullscreen !== false }, t('set.on')), h('option', { value: 0, selected: prefs.fullscreen === false }, t('set.off')));
   const msg = h('div', { class: 'note ok' });

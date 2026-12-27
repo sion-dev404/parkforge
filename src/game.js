@@ -4,6 +4,7 @@ import { buildModel, mat } from './models.js';
 import { analyze, buildTrackMesh, buildTrain, placeCar, arcAtTime, nodeVec } from './coaster.js';
 import { t } from './i18n.js';
 import { buildBackdrop } from './scenery.js';
+import { Sky, Post } from './fx.js';
 
 const ci = (x, z) => z * (N + 1) + x;            // 모서리 인덱스
 const ti = (x, z) => z * N + x;                  // 타일 인덱스
@@ -28,6 +29,8 @@ export class Game {
     this.scene.fog = new THREE.Fog(0x9fd3f0, 300, 2200);
     this.camera = new THREE.PerspectiveCamera(50, 1, 1, 4000);
     this.cam = { x: N, z: N * 0.7, yaw: 0.6, pitch: 0.75, dist: 60 };
+    this.sky = new Sky(this.scene); this.post = new Post(this.renderer, this.scene, this.camera);
+    this._sunDir = new THREE.Vector3(); this._top = new THREE.Color(); this._skyC = new THREE.Color();
     this.hemi = new THREE.HemisphereLight(0xdff1ff, 0x6c8a55, 0.9); this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
@@ -909,6 +912,7 @@ export class Game {
     this.access.rotation.x = -Math.PI / 2; this.access.renderOrder = 11; this.access.visible = false; this.scene.add(this.access);
     this.csLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff3b6b })); this.csLine.frustumCulled = false; this.csLine.visible = false; this.scene.add(this.csLine);
     this.csPts = new THREE.Group(); this.scene.add(this.csPts);
+    this.edGroup = new THREE.Group(); this.scene.add(this.edGroup); this.ed = null; this.pov = null; this.povAuto = true; this._pu = new THREE.Vector3(0, 1, 0);
   }
   showOverlay(f, color, y) {
     this.overlay.visible = true; this.overlay.material.color.setHex(color);
@@ -1015,6 +1019,93 @@ export class Game {
   startCoaster() { this.cs = { nodes: [], h: 6, hover: null }; this.updateCsVisual(); this.cb.cs?.(this.cs); }
   cancelCoaster() { this.cs = null; this.csLine.visible = false; this.csPts.clear(); this.cb.cs?.(null); }
   csSetH(d) { if (!this.cs) return; this.cs.h = clamp(this.cs.h + d, 0, 160); this.updateCsVisual(); this.cb.cs?.(this.cs); }
+  priceCap(o) { return this.bargainAll ? 9999 : (CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30))); }
+  defaultPrice(o) { return o.type === 'coaster' ? Math.max(2, Math.round(1 + o.exc * 0.55)) : (CAT[o.type]?.price ?? 0); }
+  // 모든 시설과 입장료 가격을 한꺼번에 조정: mult(배수) 또는 mode('max'|'reset')
+  bulkPrice(mode, mult = 1) {
+    let n = 0;
+    for (const o of this.objs.values()) {
+      if (o.kind !== 'ride' && o.kind !== 'shop') continue;
+      if (o.type === 'toilet') continue;
+      const cap = this.priceCap(o); let p;
+      if (mode === 'max') p = cap; else if (mode === 'reset') p = this.defaultPrice(o); else p = Math.min(cap, Math.max(o.price + 1, Math.round(o.price * mult)));
+      if (p !== o.price) { o.price = p; n++; }
+    }
+    if (mode === 'max') this.ticket = 2000; else if (mode === 'reset') this.ticket = 8; else this.ticket = Math.min(2000, Math.max(this.ticket + 1, Math.round(this.ticket * mult)));
+    this.changed(); this.cb.toast?.(t('toast.priced', { n })); this.cb.hud?.();
+    return n;
+  }
+  // ---------- 탑승 시점 ----------
+  povTarget() {
+    if (this.pov && this.objs.has(this.pov.id) && this.pov.train) return this.pov;
+    const p = this.player;
+    if (this.playMode && this.povAuto && p?.state === 'riding' && p.ride?.type === 'coaster' && this.objs.has(p.ride.id) && p.ride.train && p.ride.state === 'run') return p.ride;
+    return null;
+  }
+  setPov(o) {
+    this.pov = o;
+    if (!o) { this.camera.up.set(0, 1, 0); if (this.camera.fov !== 50) { this.camera.fov = 50; this.camera.updateProjectionMatrix(); } }
+    this.cb.pov?.(!!o);
+  }
+  applyPov(dt) {
+    const o = this.povTarget();
+    if (!o) { if (this.camera.up.y !== 1) this.camera.up.set(0, 1, 0); if (this.camera.fov !== 50) { this.camera.fov = 50; this.camera.updateProjectionMatrix(); } return; }
+    const car = o.train.cars[0]; const q = car.quaternion;
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q), up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    this._pu.lerp(up, Math.min(1, dt * 10)).normalize();
+    const p = car.position.clone().addScaledVector(up, 1.12).addScaledVector(fwd, 0.15);
+    this.camera.position.copy(p); this.camera.up.copy(this._pu); this.camera.lookAt(p.clone().addScaledVector(fwd, 12).addScaledVector(up, 0.4));
+    if (this.camera.fov !== 72) { this.camera.fov = 72; this.camera.updateProjectionMatrix(); }
+    car.userData.riders.children.forEach((m, i) => { m.visible = o.riding.length > 0 && i >= 4; });
+  }
+  // ---------- 코스터 노드 편집 ----------
+  edSelect(o, idx) { this.ed = o ? { o, idx: Math.max(0, Math.min(o.nodes.length - 1, idx)) } : null; this.updateEdVisual(); }
+  updateEdVisual() {
+    for (const c of [...this.edGroup.children]) { c.geometry?.dispose(); c.material?.dispose(); }
+    this.edGroup.clear();
+    const ed = this.ed; if (!ed || !this.objs.has(ed.o.id)) return;
+    ed.o.nodes.forEach((nd, i) => {
+      const p = nodeVec(nd), sel = i === ed.idx;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(sel ? 0.5 : 0.24, 10, 8), new THREE.MeshBasicMaterial({ color: sel ? 0x35e0ff : (i === 0 ? 0x66e08a : 0xffd23f), depthTest: false, transparent: true, opacity: 0.95 }));
+      m.position.copy(p); m.renderOrder = 20; this.edGroup.add(m);
+      if (sel) {
+        const gy = this.groundAt(nd[0] + 0.5, nd[1] + 0.5);
+        const l = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, Math.max(0.1, p.y - gy), 4), new THREE.MeshBasicMaterial({ color: 0x35e0ff, depthTest: false, transparent: true, opacity: 0.7 }));
+        l.position.set(p.x, (p.y + gy) / 2, p.z); l.renderOrder = 20; this.edGroup.add(l);
+      }
+    });
+  }
+  edApply(o, nodes) {
+    for (let k = 0; k < this.occ.length; k++) if (this.occ[k] === o.id) this.occ[k] = 0;
+    o.nodes = nodes; for (const nd of nodes) if (!this.occ[ti(nd[0], nd[1])]) this.occ[ti(nd[0], nd[1])] = o.id;
+    this.buildCoasterVisual(o); this.recomputeAccess(); this.updateEdVisual(); this.changed(); this.cb.hud?.();
+  }
+  // op: {dh, dx, dz} 이동 / {del:true} 삭제 / {ins:true} 뒤에 삽입
+  edNode(o, idx, op) {
+    if (o.state === 'run' || o.riding.length) { this.cb.toast?.(t('ed.running')); return false; }
+    const nodes = o.nodes.map((a) => [...a]); const nd = nodes[idx]; if (!nd) return false;
+    if (op.del) {
+      if (idx === 0 || nodes.length <= 4) { this.cb.toast?.(t('ed.min')); return false; }
+      nodes.splice(idx, 1); this.edApply(o, nodes); this.ed.idx = Math.min(idx, nodes.length - 1); this.updateEdVisual(); return true;
+    }
+    if (op.ins) {
+      if (!this.spend(COASTER_NODE_COST)) { this.cb.toast?.(t('build.nomoney')); return false; }
+      const nx = nodes[(idx + 1) % nodes.length]; let mx = Math.round((nd[0] + nx[0]) / 2), mz = Math.round((nd[1] + nx[1]) / 2);
+      const taken = (x, z) => nodes.some((n) => n[0] === x && n[1] === z) || (this.occ[ti(x, z)] && this.occ[ti(x, z)] !== o.id);
+      if (taken(mx, mz)) {
+        let ok = false;
+        for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (inMap(mx + dx, mz + dz) && !taken(mx + dx, mz + dz)) { mx += dx; mz += dz; ok = true; break; }
+        if (!ok) { this.cb.toast?.(t('cs.nodeinvalid')); return false; }
+      }
+      nodes.splice(idx + 1, 0, [mx, mz, Math.round((nd[2] + nx[2]) / 2)]); this.edApply(o, nodes); this.ed.idx = idx + 1; this.updateEdVisual(); return true;
+    }
+    if (idx === 0) { this.cb.toast?.(t('ed.station')); return false; }
+    const nx = nd[0] + (op.dx || 0), nz = nd[1] + (op.dz || 0);
+    if (!inMap(nx, nz) || nodes.some((n, i) => i !== idx && n[0] === nx && n[1] === nz) || (this.occ[ti(nx, nz)] && this.occ[ti(nx, nz)] !== o.id)) { this.cb.toast?.(t('cs.nodeinvalid')); this.cb.sfx?.('bad'); return false; }
+    const gl = Math.ceil(this.groundAt(nx + 0.5, nz + 0.5) / HU);
+    nd[0] = nx; nd[1] = nz; nd[2] = clamp(nd[2] + (op.dh || 0), Math.max(1, gl), 200);
+    this.edApply(o, nodes); return true;
+  }
   csUndo() { if (!this.cs || !this.cs.nodes.length) return; this.cs.nodes.pop(); this.updateCsVisual(); this.cb.cs?.(this.cs); }
   csCost() { return COASTER_STATION_COST + Math.max(0, this.cs?.nodes.length || 0) * COASTER_NODE_COST; }
   csNodeOk(x, z) {
@@ -1117,7 +1208,8 @@ export class Game {
       const k = e.key.toLowerCase(); this.keys[k] = true;
       if (this.playMode && (k === 'e' || k === 'enter' || k === 'f')) { e.preventDefault(); this.playerInteract(); }
       if (k === 'r') this.rot = (this.rot + 1) % 4;
-      if (k === 'escape') this.setTool({ type: 'select' });
+      if (k === 'escape') { if (this.pov) this.setPov(null); this.setTool({ type: 'select' }); }
+      if (k === 'v' && this.playMode) { this.povAuto = !this.povAuto; this.cb.toast?.(t(this.povAuto ? 'pov.auto.on' : 'pov.auto.off')); }
       if (k === '[') this.csSetH(-1);
       if (k === ']') this.csSetH(1);
       if (k === ' ') { e.preventDefault(); this.cb.togglePause?.(); }
@@ -1147,11 +1239,12 @@ export class Game {
   clampCam() { this.cam.x = clamp(this.cam.x, 0, N * TS); this.cam.z = clamp(this.cam.z, 0, N * TS); }
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
-    this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post.setSize(w, h);
   }
   applyOptions() {
     this.renderer.shadowMap.enabled = this.opt.shadows; this.sun.castShadow = this.opt.shadows;
     this.renderer.setPixelRatio(this.opt.quality === 'low' ? 1 : Math.min(devicePixelRatio, 2));
+    this.post.setLevel(this.opt.quality === 'mid' ? 'mid' : this.opt.quality === 'low' ? 'low' : 'high');
     const sz = this.opt.quality === 'low' ? 1024 : 2048; this.sun.shadow.mapSize.set(sz, sz);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
@@ -1175,11 +1268,12 @@ export class Game {
     if (this.camFocusY !== null) ty = this.camFocusY; else if (this.playMode) ty += 1.1;
     this.camera.position.set(cd.x + Math.sin(cd.yaw) * cp * cd.dist, ty + Math.sin(cd.pitch) * cd.dist, cd.z + Math.cos(cd.yaw) * cp * cd.dist);
     this.camera.lookAt(cd.x, ty, cd.z);
+    this.applyPov(dt);
     if (this.speed > 0) { let rem = dt * this.speed; while (rem > 0) { const d = Math.min(0.2, rem); this.tick(d); rem -= d; } }
     this.updateHover();
     this.animate(dt); this.updateFx(dt);
     this.updateLighting();
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(dt);
   }
   animate(dt = 0.016) {
     for (const o of this.objs.values()) {
@@ -1188,6 +1282,7 @@ export class Game {
       if (o.type === 'coaster') {
         const an = o.an; const s = o.state === 'run' ? arcAtTime(an, Math.min(o.runT, an.rideTime)) : 0;
         o.train.cars.forEach((car, i) => placeCar(car, an, s - i * 1.75));
+        const occ = o.riding.length > 0; o.train.cars.forEach((car) => { car.userData.riders.visible = occ; });
       }
     }
     let n = 0; const m = this._m, L = this._l, Rm = this._r, col = this._c, sv = this._s; const all = [...this.guests, ...this.walkers];
@@ -1238,6 +1333,9 @@ export class Game {
     const sky = new THREE.Color(0x2a3d6b).lerp(new THREE.Color(0x9fd3f0), day);
     if (elev > 0 && elev < 0.25) sky.lerp(new THREE.Color(0xf2a671), (0.25 - elev) / 0.25 * 0.5);
     this.scene.background.copy(sky); this.scene.fog.color.copy(sky);
+    const top = this._top.set(0x0a1230).lerp(this._skyC.set(0x4a93da), day); if (elev > 0 && elev < 0.25) top.lerp(this._skyC.set(0x6f7fb8), (0.25 - elev) / 0.25 * 0.35);
+    this._sunDir.set(Math.cos(ang), elev, 0.35).normalize();
+    this.sky.update(this.camera.position, { top, horizon: sky, sunDir: this._sunDir, sunCol: this._skyC.set(elev < 0.3 ? 0xffb070 : 0xfff0cc), time: this.time, day, cloud: 0.52 });
     const night = day < 0.35;
     if (night !== this.wasNight) {
       this.wasNight = night;
@@ -1246,7 +1344,7 @@ export class Game {
     this.hourNow = hour;
   }
   capture(w = 320, h = 180) {
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(0);
     const c = document.createElement('canvas'); c.width = w; c.height = h; const cx = c.getContext('2d');
     const sw = this.canvas.width, sh = this.canvas.height; const ar = w / h; let cw = sw, ch = sw / ar; if (ch > sh) { ch = sh; cw = sh * ar; }
     cx.drawImage(this.canvas, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, w, h);

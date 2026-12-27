@@ -223,3 +223,11 @@ html.phone .menu-card .col .btn.pri { grid-column: 1 / -1; }
 html.phone .menu-card .logo { font-size: 22px; }
 html.phone .menu-card .sub { display: none; }
 html.phone.portrait .menu-card .col { grid-template-columns: 1fr; }
+
+#povbar { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 30; background: rgba(255,255,255,.92); }
+#povbar.hide { display: none; }
+.legend { display: flex; gap: 12px; font-size: 11px; margin-top: 3px; }
+.field .sub { font-size: 12px; color: var(--sub); margin-top: 6px; }
+.cstools { border-top: 1px solid #e3e8e3; margin-top: 8px; padding-top: 4px; }
+.cstools .edit .btns .btn { min-width: 40px; }
+html.phone #povbar { top: 44px; }
