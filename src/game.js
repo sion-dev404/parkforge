@@ -68,7 +68,7 @@ export class Game {
     this.cash = this.mode === 'sandbox' ? 0 : (o.startCash ?? 30000);
     this.day = 1; this.tod = 0.1; this.speed = 1;
     this.ticket = 8; this.staff = { jan: 0, mech: 0 };
-    this.stats = { income: 0, expense: 0, dayIncome: 0, dayExpense: 0, totalGuests: 0, rating: 40, happy: 60, clean: 100, appeal: 0 };
+    this.stats = { income: 0, expense: 0, dayIncome: 0, dayExpense: 0, totalGuests: 0, rating: 40, happy: 60, clean: 100, appeal: 0, mood: 60 };
     this.litter = 0; this.goalDone = {}; this.mechTimer = 0; this.sec = 0;
     this.spawnMult = o.spawnMult ?? 1;
     this.selected = null; this.cs = null; this.csLine.visible = false; this.csPts.clear(); this.setTool(null);
@@ -466,7 +466,7 @@ export class Game {
     const shirts = [0xe4572e, 0x2e86ab, 0xf2a900, 0x3fa34d, 0x8e5cc0, 0xd6457a, 0x17bebb, 0xf4efe2, 0x394150];
     const skins = [0xf1c9a5, 0xd9a47a, 0xb97e55, 0x8a5a3a, 0xf6d6bd];
     const g = { x: (tx + 0.5) * TS + rnd(-0.5, 0.5), z: (tz + 0.5) * TS, tx, tz, ntx: -1, ntz: -1, ptx: -1, ptz: -1, path: [], goal: null, state: 'walk', timer: 0, cool: rnd(0, 3),
-      hunger: rnd(55, 100), thirst: rnd(55, 100), toilet: rnd(70, 100), happy: rnd(55, 75), money: this.mode === 'sandbox' ? Infinity : Math.round(rnd(50, 160)), tol: rnd(3.5, 9), fav: rnd(2, 8),
+      hunger: rnd(55, 100), thirst: rnd(55, 100), toilet: rnd(70, 100), happy: clamp((this.stats.mood ?? 60) * 0.98 + rnd(-2, 3), 35, 100), money: this.mode === 'sandbox' ? Infinity : Math.round(rnd(50, 160)), tol: rnd(3.5, 9), fav: rnd(2, 8),
       stay: rnd(240, 520), shirt: shirts[(Math.random() * shirts.length) | 0], skin: skins[(Math.random() * skins.length) | 0], pants: [0x2f3b52, 0x394150, 0x6b5a3c, 0x23527a, 0x4a4f57, 0x7a3b3b][(Math.random() * 6) | 0], hair: [0x2a1d14, 0x5a3a1c, 0xc58a3a, 0x151515, 0x8a8a8a, 0xb5472a][(Math.random() * 6) | 0], thought: '', thoughtT: 0, off: rnd(-0.45, 0.45), bob: rnd(0, 6), wait: 0, rides: 0, sick: 0, face: 0 };
     if (staffType) { g.staff = staffType; g.shirt = staffType === 'jan' ? 0x3fa34d : 0xf2a900; g.skin = skins[1]; g.pants = 0x2f3b52; g.hair = 0x2a1d14; g.stay = 1e9; g.hunger = g.thirst = g.toilet = 100; }
     return g;
@@ -564,7 +564,7 @@ export class Game {
       if (g.thirst < 18) dh -= 0.18;
       if (g.toilet < 15) dh -= 0.2;
       if (this.stats.clean < 55) dh -= (55 - this.stats.clean) * 0.003;
-      if (dh === 0) dh = g.happy > 60 ? -0.005 : 0.01;
+      if (dh === 0) dh = clamp((this.stats.mood - g.happy) * 0.09 + (this.stats.mood > 95 ? 0.15 : 0), -0.3, 1.5);
       g.happy = clamp(g.happy + dh * dt, 0, 100);
       this.litter += dt * 0.0012; if (g.sick > 0) g.sick -= dt;
       if (g.thoughtT > 0) g.thoughtT -= dt;
@@ -678,6 +678,8 @@ export class Game {
     const variety = Math.min(100, types.size * 12 + rides * 6);
     const target = clamp(st.happy * 0.45 + st.clean * 0.2 + variety * 0.25 + Math.min(100, deco * 0.8) * 0.1, 0, 100);
     st.rating += (target - st.rating) * 0.08;
+    // 공원 분위기: 청결·조경·평점이 좋을수록 손님 기분이 그쪽으로 수렴 (조경 점수 125면 만점)
+    st.mood = clamp(0.2 * st.clean + 0.4 * Math.min(100, deco * 0.8) + 0.4 * st.rating, 0, 100);
     const cap = Math.min(this.maxGuests, 8 + appeal * 6);
     if (this.guests.length < cap && appeal > 0 && this.objs.size > 1) {
       const priceF = this.bargainAll ? 1.2 : clamp(1.5 - this.ticket / (8 + appeal * 1.4), 0.05, 1.3);

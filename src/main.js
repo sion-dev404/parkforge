@@ -131,7 +131,7 @@ function buildItems() {
       h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px' } }, ...[['×1.5', () => game.bulkPrice('mul', 1.5)], ['×2', () => game.bulkPrice('mul', 2)], ['×5', () => game.bulkPrice('mul', 5)], [t('price.max'), () => game.bulkPrice('max')], [t('price.reset'), () => game.bulkPrice('reset')]].map(([l, f]) => h('button', { class: 'btn', style: { padding: '6px 10px' }, onclick: () => { f(); sfx('ok'); buildItems(); } }, l))),
       h('div', { class: 'row' }, h('span', {}, t('price.illusion')), h('button', { class: 'btn' + (game.bargainAll ? ' pri' : ''), onclick: () => { game.bargainAll = !game.bargainAll; buildItems(); } }, game.bargainAll ? t('set.on') : t('set.off'))),
       h('small', { style: { color: 'var(--sub)', maxWidth: '240px' } }, t('price.illusion.desc'))));
-    box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
+    box.append(h('div', { class: 'card' }, ...[['stat.happy', Math.round(st.happy) + '%'], ['stat.litter', Math.round(st.clean) + '%'], ['stat.mood', Math.round(st.mood) + '%'], ['stat.value', fmt(game.parkValue())]].map(([k, v]) => h('div', { class: 'row' }, h('span', {}, t(k)), h('b', {}, v)))));
   } else {
     const cat = CATEGORIES.find((c) => c.id === state.tab);
     for (const id of cat.items) {
