@@ -73,6 +73,7 @@ const D = {
   'price.illusion.desc': ['켜면 어떤 요금이든 손님이 싸다고 느껴서 계속 이용하고, 가격 상한도 9999로 올라갑니다.', 'When on, guests feel any fare is cheap and keep buying, and the price cap rises to 9999.', 'オンにするとどんな料金でも安く感じて利用し、価格上限も9999になります。', '开启后游客觉得任何价格都便宜，价格上限提高到9999。'],
   'toast.priced': ['{n}곳의 가격을 바꿨습니다', 'Changed prices at {n} venues', '{n}か所の価格を変更しました', '已调整 {n} 处价格'],
   'stat.mood': ['공원 분위기', 'Park mood', 'パークの雰囲気', '乐园氛围'],
+  'warn.unconnected': ['입구 미연결 {n}곳 — 눌러서 자동 연결', '{n} entrances not connected — click to connect', '入口未接続 {n}か所 — クリックで自動接続', '{n} 处入口未连接 — 点击自动连接'],
   'top.income': ['총 수입', 'Total income', '総収入', '总收入'],
   'build.height': ['높이 (m)', 'Height (m)', '高さ (m)', '高度 (米)'],
   'menu.waterpark': ['미친 워터파크 (자동 생성)', 'Insane water park (auto-build)', '狂気のウォーターパーク (自動生成)', '疯狂水上乐园 (自动生成)'],

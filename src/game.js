@@ -227,60 +227,55 @@ export class Game {
     for (let h = 0; h < q.length; h++) { const cur = q[h]; for (const nb of this.neighbors(cur % N, (cur / N) | 0)) if (!seen[nb]) { seen[nb] = 1; q.push(nb); } }
     return seen;
   }
+  // 한 시설의 입구를 정문과 이어진 길에 연결. 성공하면 깐 칸 수, 필요 없으면 0, 불가능하면 -1
+  connectOne(o) {
+    const reach = this.gateReach();
+    if (o.access.some((a) => reach[a])) return 0;
+    let starts = [];
+    if (o.type === 'coaster') { const [sx, sz] = o.nodes[0]; for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) starts.push([sx + dx, sz + dz]); }
+    else { const [a] = this.accessOf(o.type, o.f, o.r); if (a) starts.push(a); }
+    starts = starts.filter(([x, z]) => inMap(x, z) && !this.occ[ti(x, z)]);
+    if (!starts.length && o.type !== 'coaster') {
+      const sq = o.f.w === o.f.d;
+      for (const dr of [2, 1, 3]) {
+        if (!sq && dr % 2) continue; const rr = (o.r + dr) % 4; const [a2] = this.accessOf(o.type, o.f, rr);
+        if (a2 && inMap(a2[0], a2[1]) && !this.occ[ti(a2[0], a2[1])]) { o.r = rr; if (o.model) o.model.group.rotation.y = rr * Math.PI / 2; starts = [a2]; this.changed(); break; }
+      }
+    }
+    if (!starts.length) return -1;
+    const prev = new Int32Array(N * N).fill(-2); const q = [];
+    for (const [x, z] of starts) { prev[ti(x, z)] = -1; q.push(ti(x, z)); }
+    let goal = -1;
+    for (let h = 0; h < q.length; h++) {
+      const cur = q[h];
+      if (reach[cur]) { goal = cur; break; }
+      const cx = cur % N, cz = (cur / N) | 0;
+      for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) { const x = cx + dx, z = cz + dz; if (!inMap(x, z)) continue; const k = ti(x, z); if (prev[k] !== -2 || this.occ[k]) continue; prev[k] = cur; q.push(k); }
+    }
+    if (goal < 0) return -1;
+    const need = []; for (let c = goal; c !== -1; c = prev[c]) if (!this.path[c]) need.push(c);
+    if (!this.spend(need.length * PATH_COST)) return -2;
+    for (const k of need) this.setPath(k % N, (k / N) | 0, this.pathStyle);
+    this.rebuildPathMesh(); this.recomputeAccess(); this.changed();
+    return need.length;
+  }
+  unconnected() {
+    const reach = this.gateReach(); let n = 0;
+    for (const o of this.objs.values()) if ((o.kind === 'ride' || o.kind === 'shop') && !o.access.some((a) => reach[a])) n++;
+    return n;
+  }
   autoConnect() {
     let linked = 0, tiles = 0, skipped = 0, broke = false;
     for (const o of [...this.objs.values()]) {
       if (o.kind !== 'ride' && o.kind !== 'shop') continue;
-      const reach = this.gateReach();
-      if (o.access.some((a) => reach[a])) continue;
-      let starts = [];
-      if (o.type === 'coaster') { const [sx, sz] = o.nodes[0]; for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) starts.push([sx + dx, sz + dz]); }
-      else { const [a] = this.accessOf(o.type, o.f, o.r); if (a) starts.push(a); }
-      starts = starts.filter(([x, z]) => inMap(x, z) && !this.occ[ti(x, z)]);
-      if (!starts.length && o.type !== 'coaster') {
-        // 입구 앞이 막혔으면 다른 방향으로 돌려 본다 (같은 크기로 돌릴 수 있는 경우만)
-        const sq = o.f.w === o.f.d;
-        for (const dr of [2, 1, 3]) {
-          if (!sq && dr % 2) continue; const rr = (o.r + dr) % 4; const [a2] = this.accessOf(o.type, o.f, rr);
-          if (a2 && inMap(a2[0], a2[1]) && !this.occ[ti(a2[0], a2[1])]) { o.r = rr; if (o.model) o.model.group.rotation.y = rr * Math.PI / 2; starts = [a2]; this.changed(); break; }
-        }
-      }
-      if (!starts.length) { skipped++; continue; }
-      const prev = new Int32Array(N * N).fill(-2); const q = [];
-      for (const [x, z] of starts) { prev[ti(x, z)] = -1; q.push(ti(x, z)); }
-      let goal = -1;
-      for (let h = 0; h < q.length; h++) {
-        const cur = q[h];
-        if (reach[cur]) { goal = cur; break; }
-        const cx = cur % N, cz = (cur / N) | 0;
-        for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) { const x = cx + dx, z = cz + dz; if (!inMap(x, z)) continue; const k = ti(x, z); if (prev[k] !== -2 || this.occ[k]) continue; prev[k] = cur; q.push(k); }
-      }
-      if (goal < 0) { skipped++; continue; }
-      const need = []; for (let c = goal; c !== -1; c = prev[c]) if (!this.path[c]) need.push(c);
-      if (!this.spend(need.length * PATH_COST)) { broke = true; break; }
-      for (const k of need) this.setPath(k % N, (k / N) | 0, this.pathStyle);
-      tiles += need.length; linked++; this.recomputeAccess();
+      const r = this.connectOne(o);
+      if (r > 0) { linked++; tiles += r; } else if (r === -1) skipped++; else if (r === -2) { broke = true; break; }
     }
-    if (tiles) { this.rebuildPathMesh(); this.changed(); this.cb.sfx?.('build'); }
+    if (tiles) this.cb.sfx?.('build');
     if (broke) this.cb.toast?.(t('build.nomoney'));
     this.cb.toast?.(linked ? t('toast.autopath', { n: linked }) : t('toast.autopath0'));
+    this.cb.hud?.();
     return { linked, tiles, skipped };
-  }
-  priceCap(o) { return this.bargainAll ? 9999 : (CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30))); }
-  defaultPrice(o) { return o.type === 'coaster' ? Math.max(2, Math.round(1 + o.exc * 0.55)) : (CAT[o.type]?.price ?? 0); }
-  // 모든 시설과 입장료 가격을 한꺼번에 조정: mult(배수) 또는 mode('max'|'reset')
-  bulkPrice(mode, mult = 1) {
-    let n = 0;
-    for (const o of this.objs.values()) {
-      if (o.kind !== 'ride' && o.kind !== 'shop') continue;
-      if (o.type === 'toilet') continue;
-      const cap = this.priceCap(o); let p;
-      if (mode === 'max') p = cap; else if (mode === 'reset') p = this.defaultPrice(o); else p = Math.min(cap, Math.max(o.price + 1, Math.round(o.price * mult)));
-      if (p !== o.price) { o.price = p; n++; }
-    }
-    if (mode === 'max') this.ticket = 2000; else if (mode === 'reset') this.ticket = 8; else this.ticket = Math.min(2000, Math.max(this.ticket + 1, Math.round(this.ticket * mult)));
-    this.changed(); this.cb.toast?.(t('toast.priced', { n })); this.cb.hud?.();
-    return n;
   }
   launchGuest(o, g) {
     const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
@@ -791,7 +786,7 @@ export class Game {
     if (tl.type === 'place' && !drag) {
       const h = this.hoverInfo; if (!h?.ok) { this.cb.toast?.(t('build.invalid')); this.cb.sfx?.('bad'); return; }
       if (this.costOf(tl.id) > this.money()) { this.cb.toast?.(t('build.nomoney')); this.cb.sfx?.('bad'); return; }
-      const ob = this.addObject(tl.id, h.x, h.z, h.r, { height: this.placeH }); if (ob) this.cb.sfx?.('build');
+      const ob = this.addObject(tl.id, h.x, h.z, h.r, { height: this.placeH }); if (ob) { this.cb.sfx?.('build'); if (ob.kind === 'ride' || ob.kind === 'shop') this.connectOne(ob); }
     } else if (tl.type === 'path') {
       this.paintPath(hx, hz, drag);
     } else if (tl.type === 'bulldoze') {
@@ -873,7 +868,7 @@ export class Game {
     const ob = this.addCoaster(nodes, color, 5, String(n));
     if (!ob) return false;
     ob.price = Math.max(2, Math.round(1 + ob.exc * 0.55));
-    this.setTool({ type: 'select' }); this.cb.toast?.(t('cs.done')); this.cb.sfx?.('build');
+    this.connectOne(ob); this.setTool({ type: 'select' }); this.cb.toast?.(t('cs.done')); this.cb.sfx?.('build');
     this.selected = ob; this.cb.select?.(ob);
     return true;
   }

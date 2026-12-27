@@ -80,7 +80,7 @@ function buildHud() {
   ui.top = h('div', { id: 'top' });
   ui.chips = {};
   const mk = (id, key) => { const b = h('b', {}, '-'); const c = h('div', { class: 'chip' + (id === 'name' ? ' name' : '') }, h('small', { 'data-k': key }, key ? t(key) : ''), b); ui.chips[id] = { c, b, s: c.firstChild }; return c; };
-  ui.top.append(mk('name', ''), mk('cash', 'top.cash'), mk('guests', 'top.guests'), mk('rating', 'top.rating'), mk('time', 'top.day'), h('div', { class: 'spacer' }));
+  ui.top.append(mk('name', ''), mk('cash', 'top.cash'), mk('guests', 'top.guests'), mk('rating', 'top.rating'), mk('time', 'top.day'), ui.warn = h('button', { class: 'btn danger hide', onclick: () => { game.autoConnect(); updateHud(); } }), h('div', { class: 'spacer' }));
   ui.speed = h('div', { class: 'seg' }, ...[[0, '||'], [1, '1x'], [2, '2x'], [4, '4x']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => setSpeed(v), title: v === 0 ? t('top.pause') : '' }, l)));
   ui.top.append(ui.speed, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
   ui.bottom = h('div', { id: 'bottom' }, ui.hint = h('div', { id: 'hint', class: 'hide' }), ui.tabs = h('div', { id: 'tabs' }), ui.items = h('div', { id: 'items' }));
@@ -173,6 +173,7 @@ function updateHud() {
   c.time.s.textContent = t('top.day') + ' ' + game.day; c.time.b.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   c.cash.s.textContent = game.mode === 'sandbox' ? t('top.income') : t('top.cash'); c.guests.s.textContent = t('top.guests'); c.rating.s.textContent = t('top.rating');
   updateSpeedUi();
+  { const n = game.unconnected(); ui.warn.classList.toggle('hide', !n); if (n) ui.warn.textContent = t('warn.unconnected', { n }); }
   if (game.mode === 'career') {
     ui.goals.classList.remove('hide'); ui.goals.replaceChildren(h('h4', {}, t('goal.title')), ...game.goals().map((g) => h('div', { class: 'g' + (game.goalDone[g.id] ? ' done' : '') }, h('span', {}, t('goal.' + g.id)), h('span', {}, g.prog))));
   } else ui.goals.classList.add('hide');
