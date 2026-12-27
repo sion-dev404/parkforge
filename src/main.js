@@ -91,7 +91,7 @@ function buildHud() {
   buildTabs();
 }
 function buildTabs() {
-  const tabs = [['tools', 'cat.tools'], ['rides', 'cat.rides'], ['shops', 'cat.shops'], ['scenery', 'cat.scenery'], ['staff', 'tool.staff'], ['park', 'stat.value']];
+  const tabs = [['tools', 'cat.tools'], ['rides', 'cat.rides'], ['water', 'cat.water'], ['shops', 'cat.shops'], ['scenery', 'cat.scenery'], ['staff', 'tool.staff'], ['park', 'stat.value']];
   ui.tabs.replaceChildren(...tabs.map(([id, k]) => h('button', { class: state.tab === id ? 'on' : '', onclick: () => { state.tab = id; buildTabs(); }, 'data-id': id }, id === 'park' ? t('top.ticket') + ' · ' + t('stat.value').split(' ')[0] : t(k))));
   buildItems();
 }
@@ -128,6 +128,11 @@ function buildItems() {
       const cost = isC ? COASTER_STATION_COST : c.cost;
       const on = tool && ((tool.type === 'place' && tool.id === id) || (tool.type === 'coaster' && isC));
       box.append(itemBtn(t('n.' + id), costLabel(cost) + (isC ? '+' : ''), KIND_COLOR[isC ? 'ride' : c.k], on, () => { game.rot = 0; game.setTool(isC ? { type: 'coaster' } : { type: 'place', id }); }, game.mode !== 'sandbox' && cost > game.cash));
+    }
+    if (tool?.type === 'place' && CAT[tool.id].hgt) {
+      const lab = h('b', {}, game.placeH + ' m'); const cl = h('small', {}, costLabel(game.costOf(tool.id)));
+      box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, t('build.height')), lab),
+        h('input', { type: 'range', min: 10, max: 1000, step: 10, value: game.placeH, oninput: (e) => { game.placeH = +e.target.value; lab.textContent = game.placeH + ' m'; cl.textContent = costLabel(game.costOf(tool.id)); } }), cl));
     }
   }
   updateHint();
@@ -177,9 +182,11 @@ function renderInfo(o, soft) {
   ui.side.append(h('h3', {}, name, h('button', { class: 'x', onclick: () => { game.selected = null; onSelect(null); } }, '×')));
   const dyn = h('div', { id: 'info-dyn' }); ui.side.append(dyn); fillDyn(dyn, o);
   if (o.kind === 'ride' || o.kind === 'shop') {
-    const max = o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30);
+    const max = CAT[o.type]?.maxPrice ?? (o.type === 'coaster' ? 20 : (o.kind === 'ride' ? 16 : 30));
     ui.side.append(h('div', { class: 'field' }, h('label', {}, `${t('info.price')}: `, h('b', { id: 'pv' }, fmt(o.price))), h('input', { type: 'range', min: 0, max, value: o.price, oninput: (e) => { o.price = +e.target.value; $('#pv').textContent = fmt(o.price); } })));
   }
+  if (o.hgt) ui.side.append(h('div', { class: 'field' }, h('label', {}, t('info.height') + ': ', h('b', { id: 'hv' }, o.hgt + ' m')),
+    h('input', { type: 'range', min: 10, max: 1000, step: 10, value: o.hgt, oninput: (e) => { $('#hv').textContent = e.target.value + ' m'; }, onchange: (e) => { game.setHeight(o, +e.target.value); renderInfo(o); } })));
   const btns = h('div', { class: 'btns' });
   if (o.kind === 'ride') btns.append(h('button', { class: 'btn', onclick: () => { o.open = !o.open; renderInfo(o); } }, t('info.toggle')));
   if (o.type !== 'gate') btns.append(h('button', { class: 'btn danger', onclick: () => { game.removeObject(o); sfx('del'); toast(t('build.sold')); } }, t('info.sell')));
@@ -203,7 +210,9 @@ function fillDyn(el, o) {
   } else if (o.kind === 'shop') {
     el.append(kv(t('info.riders'), fmt(o.visits)), kv(t('info.income'), fmt(o.revenue)));
   }
-  if (CAT[o.type]?.up) el.append(kv(t('info.upkeep'), fmt(CAT[o.type].up)));
+  if (o.hgt) el.append(kv(t('info.height'), o.hgt + ' m'));
+  if (o.bargain) el.append(h('div', { class: 'note ok' }, t('info.bargain')));
+  if (CAT[o.type]?.up) el.append(kv(t('info.upkeep'), fmt(CAT[o.type].up + (o.hgt || 0) * 0.15)));
 }
 
 // ---------- 코스터 설계 패널 ----------
@@ -242,6 +251,7 @@ function showMainMenu() {
       hasAuto ? h('button', { class: 'btn pri', onclick: () => { loadLocal('pf_auto'); closeModal(); startPlay(); } }, t('menu.continue')) : null,
       h('button', { class: 'btn' + (hasAuto ? '' : ' pri'), onclick: () => newGameDialog('career') }, t('menu.career'), h('small', {}, t('menu.career.desc'))),
       h('button', { class: 'btn', onclick: () => newGameDialog('sandbox') }, t('menu.sandbox'), h('small', {}, t('menu.sandbox.desc'))),
+      h('button', { class: 'btn', onclick: () => { game.newGame({ mode: 'sandbox', name: t('wp.name'), spawnMult: state.cfg?.spawnMult ?? 1 }); game.buildWaterpark(); closeModal(); startPlay(); state.tab = 'water'; buildTabs(); } }, t('menu.waterpark'), h('small', {}, t('menu.waterpark.desc'))),
       h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showGallery }, t('menu.gallery')), h('button', { class: 'btn', onclick: showLeaderboard }, t('menu.leaderboard'))),
       h('div', { class: 'two' }, h('button', { class: 'btn', onclick: showSettings }, t('menu.settings')), h('button', { class: 'btn', onclick: showHelp }, t('menu.help')))));
   const v = h('div', { class: 'veil menu' }, card); closeModal(); $('#modal-root').append(v); renderAnn();

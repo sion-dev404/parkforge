@@ -1,6 +1,7 @@
 // 정밀한 각진(로우폴리) 놀이기구 모델 — 모두 오리지널 디자인
 import * as THREE from 'three';
 import { mat } from './models.js';
+import { buildWater } from './water.js';
 
 const gc = new Map();
 const G = (k, f) => { if (!gc.has(k)) gc.set(k, f()); return gc.get(k); };
@@ -40,7 +41,7 @@ function horse(color) {
   return H;
 }
 
-export function buildRide(type) {
+export function buildRide(type, opts = {}) {
   const Gp = new THREE.Group(); let update = () => {};
   switch (type) {
     case 'carousel': {
@@ -167,7 +168,7 @@ export function buildRide(type) {
       update = (t, run) => { const ph = run ? (t * 0.55) % 3 : 0; let y; if (!run) y = 1.2; else if (ph < 1.2) y = 1.4 + (ph / 1.2) * 11.2; else if (ph < 1.7) y = 12.6; else if (ph < 1.95) y = 12.6 - ((ph - 1.7) / 0.25) * 11.2; else y = 1.4 + Math.max(0, Math.sin((ph - 1.95) * 5)) * 0.3; car.position.y = y; };
       break;
     }
-    default: return null;
+    default: return buildWater(type, opts);
   }
   return { group: Gp, update };
 }

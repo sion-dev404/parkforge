@@ -13,6 +13,10 @@ export const CAT = {
   bumper:   { k: 'ride', w: 4, d: 4, cost: 4500, price: 3, cap: 14, dur: 20, exc: 5.5, int: 3.2, nau: 1.5, up: 22 },
   pirate:   { k: 'ride', w: 4, d: 3, cost: 6500, price: 5, cap: 16, dur: 18, exc: 6.8, int: 5.4, nau: 5.5, up: 30 },
   drop:     { k: 'ride', w: 2, d: 2, cost: 7500, price: 6, cap: 6, dur: 12, exc: 7.2, int: 7.5, nau: 4.5, up: 34 },
+  wavepool: { k: 'ride', w: 6, d: 6, cost: 12000, price: 5, cap: 40, dur: 28, exc: 6.2, int: 2.4, nau: 1.4, up: 45, maxPrice: 40 },
+  splash:   { k: 'ride', w: 4, d: 4, cost: 5000, price: 3, cap: 20, dur: 18, exc: 5.0, int: 1.2, nau: 0.5, up: 20, maxPrice: 30 },
+  slidetower: { k: 'ride', w: 5, d: 5, cost: 14000, perM: 45, price: 8, cap: 6, dur: 20, exc: 7, int: 6, nau: 4, up: 40, hgt: true, defH: 120, maxPrice: 60 },
+  orb:      { k: 'ride', w: 6, d: 6, cost: 20000, perM: 60, price: 99, cap: 4, dur: 30, exc: 9, int: 7, nau: 5, up: 60, hgt: true, defH: 200, bargain: true, maxPrice: 99 },
   burger:   { k: 'shop', w: 2, d: 2, cost: 900, price: 4, up: 8, give: { hunger: 55 }, sell: 'food' },
   drink:    { k: 'shop', w: 2, d: 2, cost: 700, price: 2, up: 6, give: { thirst: 60 }, sell: 'drink' },
   icecream: { k: 'shop', w: 2, d: 2, cost: 850, price: 3, up: 7, give: { hunger: 15, thirst: 30, happy: 6 }, sell: 'food' },
@@ -25,12 +29,15 @@ export const CAT = {
   lamp:     { k: 'scenery', w: 1, d: 1, cost: 40, deco: 1 },
   bin:      { k: 'scenery', w: 1, d: 1, cost: 35, deco: 0, bin: 1 },
   fountain: { k: 'scenery', w: 2, d: 2, cost: 600, deco: 6 },
+  palm:     { k: 'scenery', w: 1, d: 1, cost: 45, deco: 3 },
+  parasol:  { k: 'scenery', w: 1, d: 1, cost: 60, deco: 2 },
   gate:     { k: 'gate', w: 3, d: 1, cost: 0 }
 };
 export const CATEGORIES = [
   { id: 'rides', items: ['carousel', 'ferris', 'swing', 'bumper', 'pirate', 'drop', 'coaster'] },
+  { id: 'water', items: ['wavepool', 'splash', 'slidetower', 'orb'] },
   { id: 'shops', items: ['burger', 'drink', 'icecream', 'souvenir', 'toilet'] },
-  { id: 'scenery', items: ['tree', 'pine', 'flower', 'bench', 'lamp', 'bin', 'fountain'] }
+  { id: 'scenery', items: ['tree', 'pine', 'flower', 'bench', 'lamp', 'bin', 'fountain', 'palm', 'parasol'] }
 ];
 export const COASTER_STATION_COST = 2500;
 export const COASTER_NODE_COST = 280;

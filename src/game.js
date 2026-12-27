@@ -23,8 +23,8 @@ export class Game {
     this.scene = new THREE.Scene();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.15;
     this.scene.background = new THREE.Color(0x9fd3f0);
-    this.scene.fog = new THREE.Fog(0x9fd3f0, 140, 340);
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 600);
+    this.scene.fog = new THREE.Fog(0x9fd3f0, 300, 2200);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 1, 4000);
     this.cam = { x: N, z: N * 0.7, yaw: 0.6, pitch: 0.75, dist: 60 };
     this.hemi = new THREE.HemisphereLight(0xdff1ff, 0x6c8a55, 0.9); this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
@@ -40,7 +40,7 @@ export class Game {
     this.keys = {};
     this.tool = null;
     this.rot = 0;
-    this.brush = 1;
+    this.brush = 1; this.placeH = 120;
     this.time = 0;
     this.objs = new Map();
     this.initTerrain(); buildBackdrop(this.scene);
@@ -109,7 +109,7 @@ export class Game {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(idx);
     this.terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
     this.terrain.receiveShadow = true; this.scene.add(this.terrain);
-    const big = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: 0x6aa957, roughness: 1 }));
+    const big = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x6aa957, roughness: 1 }));
     big.rotation.x = -Math.PI / 2; big.position.set(N, -0.6, N); big.receiveShadow = true; this.scene.add(big);
     const sk = new THREE.Mesh(new THREE.BoxGeometry(N * TS + 0.4, 0.8, N * TS + 0.4), new THREE.MeshStandardMaterial({ color: 0x7a5b3a, roughness: 1 }));
     sk.position.set(N, -0.45, N); this.scene.add(sk);
@@ -184,13 +184,16 @@ export class Game {
   addObject(type, x, z, r, extra, free) {
     const c = CAT[type]; const f = this.footprint(type, x, z, r);
     if (!this.canPlace(type, x, z, r)) return null;
-    if (!free && !this.spend(c.cost)) return null;
+    const hgt = c.hgt ? clamp(Math.round(extra?.height ?? c.defH), 10, 1000) : 0;
+    const cost = c.cost + (c.perM || 0) * hgt;
+    if (!free && !this.spend(cost)) return null;
+    const st = this.rideStats(type, hgt);
     const L = this.levelFootprint(f);
     this.refreshTerrain(); this.rebuildPathMesh();
-    const model = buildModel(type);
+    const model = buildModel(type, { height: hgt });
     const o = { id: this.nextId++, type, kind: c.k, x, z, r, f, price: extra?.price ?? c.price ?? 0, open: true,
-      queue: [], riding: [], state: 'idle', timer: 0, runT: 0, broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost: c.cost, access: [], model,
-      cap: c.cap, dur: c.dur, exc: c.exc, int: c.int, nau: c.nau };
+      queue: [], riding: [], state: 'idle', timer: 0, runT: 0, broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost, hgt, bargain: !!c.bargain, access: [], model,
+      cap: st.cap, dur: st.dur, exc: st.exc, int: st.int, nau: st.nau };
     model.group.position.set((f.x + f.w / 2) * TS, L * HU, (f.z + f.d / 2) * TS);
     model.group.rotation.y = r * Math.PI / 2;
     model.group.userData.id = o.id;
@@ -200,6 +203,59 @@ export class Game {
     this.objs.set(o.id, o);
     this.recomputeAccess(); this.changed();
     return o;
+  }
+  rideStats(type, H) {
+    const c = CAT[type]; if (!c.hgt) return { cap: c.cap, dur: c.dur, exc: c.exc, int: c.int, nau: c.nau };
+    if (type === 'orb') return { cap: 4, dur: 14 + Math.sqrt(H) * 2, exc: clamp(4 + H / 60, 4, 10), int: clamp(3 + H / 60, 3, 10), nau: clamp(2 + H / 50, 2, 10) };
+    return { cap: 6, dur: 10 + Math.sqrt(H) * 1.7, exc: clamp(3.2 + H / 45, 3, 10), int: clamp(2.5 + H / 55, 2.5, 10), nau: clamp(1.5 + H / 70, 1.5, 10) };
+  }
+  costOf(type) { const c = CAT[type]; return c.cost + (c.perM || 0) * (c.hgt ? this.placeH : 0); }
+  disposeModel(grp) { grp.traverse((m) => { if (m.geometry?.userData?.own) m.geometry.dispose(); }); }
+  setHeight(o, h) {
+    const c = CAT[o.type]; if (!c?.hgt) return false;
+    h = clamp(Math.round(h), 10, 1000); if (h === o.hgt) return true;
+    const diff = (h - o.hgt) * (c.perM || 0);
+    if (diff > 0 && !this.spend(diff)) { this.cb.toast?.(t('build.nomoney')); return false; }
+    if (diff < 0 && this.mode !== 'sandbox') this.cash += Math.floor(-diff * 0.5);
+    const pos = o.model.group.position.clone(), ry = o.model.group.rotation.y;
+    this.objGroup.remove(o.model.group); this.disposeModel(o.model.group);
+    o.hgt = h; o.cost += diff; Object.assign(o, this.rideStats(o.type, h));
+    const model = buildModel(o.type, { height: h }); model.group.position.copy(pos); model.group.rotation.y = ry; model.group.userData.id = o.id;
+    this.objGroup.add(model.group); o.model = model; this.changed(); return true;
+  }
+  buildWaterpark() {
+    const mid = Math.floor(N / 2);
+    for (let z = 1; z <= N - 3; z++) this.setPath(mid, z, 1);
+    const rows = [10, 24, 38];
+    for (const rz of rows) for (let x = 2; x <= N - 3; x++) this.setPath(x, rz, 1);
+    this.rebuildPathMesh(); this.recomputeAccess();
+    const order = ['slidetower', 'orb', 'wavepool', 'burger', 'slidetower', 'splash', 'drink', 'orb', 'icecream', 'wavepool', 'toilet', 'slidetower', 'souvenir', 'orb', 'splash'];
+    let k = 0, built = 0;
+    for (const rz of rows) for (const side of [0, 1]) {
+      let x = 2;
+      while (x < N - 3) {
+        const type = order[k % order.length]; const c = CAT[type]; const r = side === 0 ? 0 : 2;
+        const f = this.footprint(type, 0, 0, r); const z = side === 0 ? rz - f.d : rz + 1;
+        if (x <= mid && x + f.w > mid) { x = mid + 1; continue; }
+        if (z >= 0 && z + f.d < N && x + f.w <= N - 2 && this.canPlace(type, x, z, r)) {
+          const hgt = c.hgt ? Math.round(rnd(0.6, 1) * (type === 'orb' ? 900 : 700) / 10) * 10 : 0;
+          const o = this.addObject(type, x, z, r, { height: hgt || undefined }, true);
+          if (o) { built++; if (type === 'orb') o.price = 99; else if (c.hgt) o.price = 40; else if (c.k === 'ride') o.price = Math.min(c.maxPrice || 20, 12); k++; x += f.w + 1; continue; }
+        }
+        x++;
+      }
+    }
+    // 빈 칸 장식
+    let n = 0;
+    for (const rz of rows) for (let x = 3; x < N - 3; x += 2) for (const dz of [-1, 1]) {
+      const z = rz + dz; if (!inMap(x, z) || this.occ[ti(x, z)] || this.path[ti(x, z)]) continue;
+      const tp = ['palm', 'parasol', 'palm', 'flower', 'lamp'][(n++) % 5]; this.addObject(tp, x, z, 0, null, true);
+    }
+    this.refreshTerrain(); this.rebuildPathMesh(); this.recomputeAccess(); this.syncStaff();
+    this.ticket = 15; this.staff.jan = 6; this.staff.mech = 6; this.syncStaff();
+    for (let i = 0; i < 90; i++) { const g = this.spawnGuest(); g.stay = rnd(300, 900); this.guests.push(g); }
+    this.cam = { x: N, z: N * 1.1, yaw: 0.6, pitch: 0.55, dist: 420 };
+    return built;
   }
   makeStation(o) {
     const st = new THREE.Group(); const p0 = o.an.pts[0]; const yaw = Math.atan2(o.an.T[0].x, o.an.T[0].z);
@@ -242,7 +298,7 @@ export class Game {
     }
   }
   disposeObj(o) {
-    if (o.model) this.objGroup.remove(o.model.group);
+    if (o.model) { this.objGroup.remove(o.model.group); this.disposeModel(o.model.group); }
     if (o.grp) { this.coasterGroup.remove(o.grp); o.grp.traverse((c) => { if (c.geometry && (c.isInstancedMesh || c.parent === o.grp.children[0])) c.geometry.dispose?.(); }); }
     for (const g of [...o.queue, ...o.riding]) {
       g.state = 'walk'; g.goal = null; g.path = []; g.ntx = -1;
@@ -334,7 +390,7 @@ export class Game {
     if (why && !g.thoughtT) { g.thought = t('thought.' + why); g.thoughtT = 4; }
     const r = Math.random();
     if (r < 0.72) {
-      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= o.price && o.queue.length < o.cap * 2 && o.price <= 2.5 + o.exc * 1.25);
+      const rides = [...this.objs.values()].filter((o) => o.kind === 'ride' && o.open && !o.broken && o.access.length && g.money >= (o.bargain ? 5 : o.price) && o.queue.length < o.cap * 2 && (o.bargain ? o.price * 0.08 : o.price) <= 2.5 + o.exc * 1.25);
       if (rides.length) {
         const w = rides.map((o) => Math.max(0.2, o.exc * (1.3 - Math.abs(o.int - g.fav) / 9)) / (1 + o.queue.length * 0.12));
         let s = w.reduce((a, b) => a + b, 0) * Math.random(), pick = rides[0];
@@ -350,8 +406,8 @@ export class Game {
   arrive(g, o) {
     if (o.kind === 'ride') {
       if (!o.open || o.broken || o.queue.length >= o.cap * 2.5) { g.goal = null; return; }
-      if (o.price > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
-      if (g.money < o.price) { g.goal = null; return; }
+      if ((o.bargain ? o.price * 0.08 : o.price) > 2.5 + o.exc * 1.25) { g.thought = t('thought.pricey'); g.thoughtT = 4; g.happy -= 2; g.goal = null; return; }
+      if (g.money < (o.bargain ? 5 : o.price)) { g.goal = null; return; }
       if (o.int > g.tol + 1.5 && Math.random() < 0.7) { g.goal = null; g.happy -= 1; return; }
       g.state = 'queue'; g.wait = 0; g.qobj = o; o.queue.push(g);
     } else if (o.kind === 'shop') {
@@ -431,8 +487,9 @@ export class Game {
       if (o.timer <= 0) {
         const take = o.queue.splice(0, o.cap);
         for (const g of take) {
-          if (g.money < o.price) { g.state = 'walk'; continue; }
-          g.money -= o.price; this.earn(o.price); o.revenue += o.price; g.state = 'riding'; g.rides++; o.riders++; o.riding.push(g);
+          if (g.money < (o.bargain ? 5 : o.price)) { g.state = 'walk'; continue; }
+          const fare = o.bargain ? Math.min(o.price, g.money) : o.price;
+          g.money -= fare; this.earn(fare); o.revenue += fare; if (o.bargain) g.happy = Math.min(100, g.happy + 4); g.state = 'riding'; g.rides++; o.riders++; o.riding.push(g);
         }
         if (!o.riding.length) { o.state = 'idle'; return; }
         o.state = 'run'; o.timer = o.dur; o.runT = 0;
@@ -508,7 +565,7 @@ export class Game {
   }
   endDay() {
     let up = 0;
-    for (const o of this.objs.values()) { if (CAT[o.type]?.up) up += CAT[o.type].up; else if (o.type === 'coaster') up += 30 + o.an.stats.len * 0.05; }
+    for (const o of this.objs.values()) { if (CAT[o.type]?.up) up += CAT[o.type].up + (o.hgt || 0) * 0.15; else if (o.type === 'coaster') up += 30 + o.an.stats.len * 0.05; }
     up += this.staff.jan * STAFF.jan.wage + this.staff.mech * STAFF.mech.wage;
     if (this.mode !== 'sandbox') { this.cash -= Math.round(up); this.stats.expense += Math.round(up); }
     this.day++; this.stats.dayIncome = 0; this.stats.dayExpense = 0;
@@ -536,6 +593,7 @@ export class Game {
   setTool(tool) {
     if (this.cs && (!tool || tool.type !== 'coaster')) this.cancelCoaster();
     this.tool = tool;
+    if (tool?.type === 'place' && CAT[tool.id].hgt) this.placeH = CAT[tool.id].defH;
     this.clearGhost();
     if (tool?.type === 'coaster') this.startCoaster();
     this.cb.tool?.(tool);
@@ -555,8 +613,8 @@ export class Game {
     this.overlay.position.set((f.x + f.w / 2) * TS, y + 0.15, (f.z + f.d / 2) * TS);
   }
   setGhost(type) {
-    this.ghostGroup.clear(); this.ghostType = type;
-    const m = buildModel(type).group;
+    this.ghostGroup.clear(); this.ghostType = type; this.ghostH = this.placeH;
+    const m = buildModel(type, { height: this.placeH }).group;
     m.traverse((c) => { if (c.isMesh) { c.material = c.material.clone(); c.material.transparent = true; c.material.opacity = 0.62; c.castShadow = false; } });
     this.ghostGroup.add(m); this.ghostModel = m;
   }
@@ -567,7 +625,7 @@ export class Game {
     if (!inMap(hx, hz)) { this.overlay.visible = false; this.ghostGroup.visible = false; this.access.visible = false; this.hoverInfo = null; return; }
     this.ghostGroup.visible = false; this.access.visible = false;
     if (tl.type === 'place') {
-      if (this.ghostType !== tl.id) this.setGhost(tl.id);
+      if (this.ghostType !== tl.id || (CAT[tl.id].hgt && this.ghostH !== this.placeH)) this.setGhost(tl.id);
       const r = this.rot; const f0 = this.footprint(tl.id, 0, 0, r);
       const x = hx - Math.floor((f0.w - 1) / 2), z = hz - Math.floor((f0.d - 1) / 2);
       const f = this.footprint(tl.id, x, z, r);
@@ -603,8 +661,8 @@ export class Game {
     if (!inMap(hx, hz) && !terr) return;
     if (tl.type === 'place' && !drag) {
       const h = this.hoverInfo; if (!h?.ok) { this.cb.toast?.(t('build.invalid')); this.cb.sfx?.('bad'); return; }
-      if (CAT[tl.id].cost > this.money()) { this.cb.toast?.(t('build.nomoney')); this.cb.sfx?.('bad'); return; }
-      const ob = this.addObject(tl.id, h.x, h.z, h.r); if (ob) this.cb.sfx?.('build');
+      if (this.costOf(tl.id) > this.money()) { this.cb.toast?.(t('build.nomoney')); this.cb.sfx?.('bad'); return; }
+      const ob = this.addObject(tl.id, h.x, h.z, h.r, { height: this.placeH }); if (ob) this.cb.sfx?.('build');
     } else if (tl.type === 'path') {
       if (this.occ[ti(hx, hz)] || this.path[ti(hx, hz)]) return;
       if (!this.spend(PATH_COST)) { if (!drag) this.cb.toast?.(t('build.nomoney')); return; }
@@ -751,7 +809,7 @@ export class Game {
       if (this.terrainDirty) { this.terrainDirty = false; for (const o of this.objs.values()) if (o.type === 'coaster') this.buildCoasterVisual(o); }
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.cam.dist = clamp(this.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 12, 130); }, { passive: false });
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.cam.dist = clamp(this.cam.dist * (1 + Math.sign(e.deltaY) * 0.1), 12, 900); }, { passive: false });
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       const k = e.key.toLowerCase(); this.keys[k] = true;
@@ -776,7 +834,7 @@ export class Game {
   gestureMove(e, prev) {
     const other = [...this.ptrs.entries()].find(([id]) => id !== e.pointerId)?.[1]; if (!other) return;
     const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(e.clientX - other.x, e.clientY - other.y);
-    if (d0 > 0 && d1 > 0) this.cam.dist = clamp(this.cam.dist * (d0 / d1), 12, 130);
+    if (d0 > 0 && d1 > 0) this.cam.dist = clamp(this.cam.dist * (d0 / d1), 12, 900);
     this.panScreen((e.clientX - prev.x) * 0.5, (e.clientY - prev.y) * 0.5);
   }
   clampCam() { this.cam.x = clamp(this.cam.x, 0, N * TS); this.cam.z = clamp(this.cam.z, 0, N * TS); }
@@ -875,7 +933,7 @@ export class Game {
     for (const o of this.objs.values()) {
       if (o.type === 'gate') continue;
       if (o.type === 'coaster') coasters.push({ nodes: o.nodes, color: o.color, price: o.price, name: o.name, open: o.open });
-      else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0]);
+      else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0, o.hgt || 0]);
     }
     let hs = ''; for (let i = 0; i < this.heights.length; i++) hs += String.fromCharCode(48 + this.heights[i]);
     let ps = ''; for (let i = 0; i < this.path.length; i++) ps += this.path[i] ? '1' : '0';
@@ -889,7 +947,7 @@ export class Game {
     for (let i = 0; i < this.heights.length && i < d.hs.length; i++) this.heights[i] = clamp(d.hs.charCodeAt(i) - 48, 0, MAXH);
     for (let i = 0; i < this.path.length; i++) this.path[i] = d.ps[i] === '1' ? 1 : 0;
     this.refreshTerrain(); this.rebuildPathMesh();
-    for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4] }, true); if (o) o.open = a[5] !== 0; }
+    for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4], height: a[6] || undefined }, true); if (o) o.open = a[5] !== 0; }
     for (const c of d.coasters || []) { const o = this.addCoaster(c.nodes, c.color, c.price, c.name, true); if (o) o.open = c.open !== false; }
     this.rebuildPathMesh(); this.recomputeAccess(); this.syncStaff();
     if (d.cam) this.cam = { ...d.cam };

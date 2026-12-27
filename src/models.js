@@ -26,8 +26,8 @@ const ico = (r) => g(`i${r}`, () => new THREE.IcosahedronGeometry(r, 0));
 const PAL = [0xe4572e, 0x2e86ab, 0xf2a900, 0x3fa34d, 0x8e5cc0, 0xd6457a, 0x17bebb];
 
 // 반환: { group, update(time, running) }
-export function buildModel(type) {
-  const ride = buildRide(type); if (ride) return ride;
+export function buildModel(type, opts = {}) {
+  const ride = buildRide(type, opts); if (ride) return ride;
   const G = new THREE.Group();
   let update = () => {};
   switch (type) {
