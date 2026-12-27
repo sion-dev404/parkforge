@@ -11,6 +11,7 @@ const inMap = (x, z) => x >= 0 && z >= 0 && x < N && z < N;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
 const MAX_GUESTS = 6000;
+const PSTYLE = [null, [0.97, 0.92, 0.82], [0.95, 0.97, 1.0], [1.0, 0.62, 0.5], [0.8, 0.58, 0.34], [0.72, 0.92, 0.9]];
 
 export class Game {
   constructor(canvas, cb) {
@@ -40,7 +41,7 @@ export class Game {
     this.keys = {};
     this.tool = null;
     this.rot = 0;
-    this.brush = 1; this.placeH = 120; this.maxGuests = 1500; this.flyers = [];
+    this.brush = 1; this.placeH = 120; this.maxGuests = 1500; this.flyers = []; this.pathStyle = 1; this.pathWidth = 1; this.lastPathTile = null;
     this.time = 0;
     this.objs = new Map();
     this.initTerrain(); buildBackdrop(this.scene);
@@ -143,7 +144,8 @@ export class Game {
       const y = (cx, cz) => this.hAtCorner(cx, cz) + 0.07;
       const c = ((x + z) & 1) ? 0.86 : 0.8;
       pos.push(x * TS, y(x, z), z * TS, (x + 1) * TS, y(x + 1, z), z * TS, x * TS, y(x, z + 1), (z + 1) * TS, (x + 1) * TS, y(x + 1, z + 1), (z + 1) * TS);
-      for (let q = 0; q < 4; q++) col.push(c * 0.97, c * 0.92, c * 0.82);
+      const ps = PSTYLE[this.path[ti(x, z)]] || PSTYLE[1];
+      for (let q = 0; q < 4; q++) col.push(c * ps[0], c * ps[1], c * ps[2]);
       idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); k += 4;
     }
     const g = new THREE.BufferGeometry();
@@ -203,6 +205,66 @@ export class Game {
     this.objs.set(o.id, o);
     this.recomputeAccess(); this.changed();
     return o;
+  }
+  paintPath(hx, hz, drag) {
+    const w = this.pathWidth, lo = -Math.floor((w - 1) / 2), hi = Math.floor(w / 2); const line = []; const last = drag ? this.lastPathTile : null;
+    if (last) { let x0 = last[0], z0 = last[1]; const dx = Math.abs(hx - x0), dz = Math.abs(hz - z0), sx = x0 < hx ? 1 : -1, sz = z0 < hz ? 1 : -1; let err = dx - dz;
+      for (let guard = 0; guard < 400; guard++) { line.push([x0, z0]); if (x0 === hx && z0 === hz) break; const e2 = 2 * err; if (e2 > -dz) { err -= dz; x0 += sx; } if (e2 < dx) { err += dx; z0 += sz; } } }
+    else line.push([hx, hz]);
+    this.lastPathTile = [hx, hz];
+    let n = 0, broke = false;
+    for (const [cx, cz] of line) for (let dz = lo; dz <= hi && !broke; dz++) for (let dx = lo; dx <= hi; dx++) {
+      const x = cx + dx, z = cz + dz; if (!inMap(x, z) || this.occ[ti(x, z)]) continue;
+      const cur = this.path[ti(x, z)]; if (cur === this.pathStyle) continue;
+      if (!this.spend(cur ? 4 : PATH_COST)) { broke = true; break; }
+      this.setPath(x, z, this.pathStyle); n++;
+    }
+    if (broke) this.cb.toast?.(t('build.nomoney'));
+    if (n) { this.rebuildPathMesh(); this.recomputeAccess(); this.changed(); if (!drag) this.cb.sfx?.('build'); }
+  }
+  gateReach() {
+    const seen = new Uint8Array(N * N), q = [this.gateTile]; seen[this.gateTile] = 1;
+    for (let h = 0; h < q.length; h++) { const cur = q[h]; for (const nb of this.neighbors(cur % N, (cur / N) | 0)) if (!seen[nb]) { seen[nb] = 1; q.push(nb); } }
+    return seen;
+  }
+  autoConnect() {
+    let linked = 0, tiles = 0, skipped = 0, broke = false;
+    for (const o of [...this.objs.values()]) {
+      if (o.kind !== 'ride' && o.kind !== 'shop') continue;
+      const reach = this.gateReach();
+      if (o.access.some((a) => reach[a])) continue;
+      let starts = [];
+      if (o.type === 'coaster') { const [sx, sz] = o.nodes[0]; for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) starts.push([sx + dx, sz + dz]); }
+      else { const [a] = this.accessOf(o.type, o.f, o.r); if (a) starts.push(a); }
+      starts = starts.filter(([x, z]) => inMap(x, z) && !this.occ[ti(x, z)]);
+      if (!starts.length && o.type !== 'coaster') {
+        // 입구 앞이 막혔으면 다른 방향으로 돌려 본다 (같은 크기로 돌릴 수 있는 경우만)
+        const sq = o.f.w === o.f.d;
+        for (const dr of [2, 1, 3]) {
+          if (!sq && dr % 2) continue; const rr = (o.r + dr) % 4; const [a2] = this.accessOf(o.type, o.f, rr);
+          if (a2 && inMap(a2[0], a2[1]) && !this.occ[ti(a2[0], a2[1])]) { o.r = rr; if (o.model) o.model.group.rotation.y = rr * Math.PI / 2; starts = [a2]; this.changed(); break; }
+        }
+      }
+      if (!starts.length) { skipped++; continue; }
+      const prev = new Int32Array(N * N).fill(-2); const q = [];
+      for (const [x, z] of starts) { prev[ti(x, z)] = -1; q.push(ti(x, z)); }
+      let goal = -1;
+      for (let h = 0; h < q.length; h++) {
+        const cur = q[h];
+        if (reach[cur]) { goal = cur; break; }
+        const cx = cur % N, cz = (cur / N) | 0;
+        for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) { const x = cx + dx, z = cz + dz; if (!inMap(x, z)) continue; const k = ti(x, z); if (prev[k] !== -2 || this.occ[k]) continue; prev[k] = cur; q.push(k); }
+      }
+      if (goal < 0) { skipped++; continue; }
+      const need = []; for (let c = goal; c !== -1; c = prev[c]) if (!this.path[c]) need.push(c);
+      if (!this.spend(need.length * PATH_COST)) { broke = true; break; }
+      for (const k of need) this.setPath(k % N, (k / N) | 0, this.pathStyle);
+      tiles += need.length; linked++; this.recomputeAccess();
+    }
+    if (tiles) { this.rebuildPathMesh(); this.changed(); this.cb.sfx?.('build'); }
+    if (broke) this.cb.toast?.(t('build.nomoney'));
+    this.cb.toast?.(linked ? t('toast.autopath', { n: linked }) : t('toast.autopath0'));
+    return { linked, tiles, skipped };
   }
   launchGuest(o, g) {
     const p = o.model.group.position; const a = Math.random() * Math.PI * 2, sp = 5 + Math.random() * 11;
@@ -593,7 +655,7 @@ export class Game {
     }
     appeal += Math.min(6, deco * 0.06);
     st.appeal = appeal;
-    let pathTiles = 0; for (let i = 0; i < this.path.length; i++) pathTiles += this.path[i];
+    let pathTiles = 0; for (let i = 0; i < this.path.length; i++) pathTiles += this.path[i] ? 1 : 0;
     st.clean = clamp(100 * (1 - this.litter / (14 + pathTiles * 0.12 + this.guests.length * 0.05)), 0, 100);
     let hs = 0; for (const g of this.guests) hs += g.happy;
     st.happy = this.guests.length ? hs / this.guests.length : 60;
@@ -688,8 +750,8 @@ export class Game {
       if (a) { this.access.visible = true; this.access.position.set((a[0] + 0.5) * TS, L * HU + 0.2, (a[1] + 0.5) * TS); }
       this.showOverlay(f, col, L * HU); this.hoverInfo = { x, z, r, ok };
     } else if (tl.type === 'path') {
-      const ok = !this.occ[ti(hx, hz)];
-      this.showOverlay({ x: hx, z: hz, w: 1, d: 1 }, ok ? 0x3fd07a : 0xe0463e, this.groundAt(hx + 0.5, hz + 0.5)); this.hoverInfo = { x: hx, z: hz, ok };
+      const ok = !this.occ[ti(hx, hz)]; const pw = this.pathWidth, lo = -Math.floor((pw - 1) / 2);
+      this.showOverlay({ x: hx + lo, z: hz + lo, w: pw, d: pw }, ok ? 0x3fd07a : 0xe0463e, this.groundAt(hx + 0.5, hz + 0.5)); this.hoverInfo = { x: hx, z: hz, ok };
     } else if (tl.type === 'bulldoze' || tl.type === 'select') {
       const id = this.occ[ti(hx, hz)]; const o = id ? this.objs.get(id) : null;
       if (o && o.type !== 'gate') this.showOverlay(o.f, tl.type === 'bulldoze' ? 0xe0463e : 0x35b6ff, this.groundAt(o.f.x + 0.5, o.f.z + 0.5));
@@ -713,9 +775,7 @@ export class Game {
       if (this.costOf(tl.id) > this.money()) { this.cb.toast?.(t('build.nomoney')); this.cb.sfx?.('bad'); return; }
       const ob = this.addObject(tl.id, h.x, h.z, h.r, { height: this.placeH }); if (ob) this.cb.sfx?.('build');
     } else if (tl.type === 'path') {
-      if (this.occ[ti(hx, hz)] || this.path[ti(hx, hz)]) return;
-      if (!this.spend(PATH_COST)) { if (!drag) this.cb.toast?.(t('build.nomoney')); return; }
-      this.setPath(hx, hz, 1); this.rebuildPathMesh(); this.recomputeAccess(); this.changed(); if (!drag) this.cb.sfx?.('build');
+      this.paintPath(hx, hz, drag);
     } else if (tl.type === 'bulldoze') {
       const id = this.occ[ti(hx, hz)];
       if (id) { const o = this.objs.get(id); if (o && this.removeObject(o)) this.cb.sfx?.('del'); }
@@ -828,7 +888,7 @@ export class Game {
       const touch = e.pointerType === 'touch';
       this.dragging = { cam, pan: e.button === 1 || e.shiftKey, sx: e.clientX, sy: e.clientY, moved: false, touch };
       if (!cam && e.button === 0) {
-        this.painting = true; this.lastEdit = null;
+        this.painting = true; this.lastEdit = null; this.lastPathTile = null;
         const passive = touch && (!this.tool || this.tool.type === 'select');
         if (!passive) this.act(false);
       }
@@ -854,7 +914,7 @@ export class Game {
       this.ptrs.delete(e.pointerId);
       const d = this.dragging;
       if (d && !d.moved && d.touch && (!this.tool || this.tool.type === 'select') && this.ptrs.size === 0) { this.setMouse(e); this.pickGround(); const keep = this.tool; this.tool = { type: 'select' }; this.act(false); this.tool = keep || this.tool; }
-      this.painting = false; this.dragging = null; this.lastEdit = null;
+      this.painting = false; this.dragging = null; this.lastEdit = null; this.lastPathTile = null;
       if (this.terrainDirty) { this.terrainDirty = false; for (const o of this.objs.values()) if (o.type === 'coaster') this.buildCoasterVisual(o); }
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -992,7 +1052,7 @@ export class Game {
       else objs.push([o.type, o.x, o.z, o.r, o.price, o.open ? 1 : 0, o.hgt || 0]);
     }
     let hs = ''; for (let i = 0; i < this.heights.length; i++) hs += String.fromCharCode(48 + this.heights[i]);
-    let ps = ''; for (let i = 0; i < this.path.length; i++) ps += this.path[i] ? '1' : '0';
+    let ps = ''; for (let i = 0; i < this.path.length; i++) ps += String(this.path[i] || 0);
     return { v: SAVE_VERSION, name: this.parkName, mode: this.mode, cash: this.cash, day: this.day, tod: this.tod, ticket: this.ticket, staff: this.staff,
       stats: { income: this.stats.income, expense: this.stats.expense, totalGuests: this.stats.totalGuests, rating: this.stats.rating }, goalDone: this.goalDone, litter: this.litter, hs, ps, objs, coasters, cam: this.cam, saved: Date.now() };
   }
@@ -1001,7 +1061,7 @@ export class Game {
     this.cash = d.cash; this.day = d.day || 1; this.tod = d.tod ?? 0.1; this.ticket = d.ticket ?? 8; this.staff = d.staff || { jan: 0, mech: 0 };
     Object.assign(this.stats, d.stats || {}); this.goalDone = d.goalDone || {}; this.litter = d.litter || 0;
     for (let i = 0; i < this.heights.length && i < d.hs.length; i++) this.heights[i] = clamp(d.hs.charCodeAt(i) - 48, 0, MAXH);
-    for (let i = 0; i < this.path.length; i++) this.path[i] = d.ps[i] === '1' ? 1 : 0;
+    for (let i = 0; i < this.path.length; i++) this.path[i] = Math.min(5, +d.ps[i] || 0);
     this.refreshTerrain(); this.rebuildPathMesh();
     for (const a of d.objs || []) { const o = this.addObject(a[0], a[1], a[2], a[3], { price: a[4], height: a[6] || undefined }, true); if (o) o.open = a[5] !== 0; }
     for (const c of d.coasters || []) { const o = this.addCoaster(c.nodes, c.color, c.price, c.name, true); if (o) o.open = c.open !== false; }

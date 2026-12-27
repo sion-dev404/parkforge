@@ -105,6 +105,13 @@ function buildItems() {
   if (state.tab === 'tools') {
     const tools = [['select', 'tool.select'], ['path', 'tool.path'], ['bulldoze', 'tool.bulldoze'], ['raise', 'tool.raise'], ['lower', 'tool.lower']];
     for (const [id, k] of tools) box.append(itemBtn(t(k), id === 'path' ? t('build.cost') + ' 12' : '', KIND_COLOR.tool, tool?.type === id, () => game.setTool({ type: id })));
+    box.append(itemBtn(t('tool.autopath'), t('build.cost') + ' 12 / ' + t('path.tile'), KIND_COLOR.tool, false, () => { game.autoConnect(); buildItems(); }));
+    if (tool?.type === 'path') {
+      const cols = ['', '#f7ead2', '#edf1f7', '#ff9e80', '#cc9457', '#b8ebe6'];
+      const sw = [1, 2, 3, 4, 5].map((s) => h('button', { class: 'btn' + (game.pathStyle === s ? ' pri' : ''), style: { display: 'flex', gap: '6px', alignItems: 'center', padding: '6px 10px' }, onclick: () => { game.pathStyle = s; buildItems(); } }, h('span', { style: { width: '14px', height: '14px', background: cols[s], border: '1px solid #8a8f87', borderRadius: '3px', display: 'inline-block' } }), t('path.s' + s)));
+      const wl = h('b', {}, game.pathWidth);
+      box.append(h('div', { class: 'card' }, h('div', { class: 'row', style: { flexWrap: 'wrap' } }, ...sw), h('div', { class: 'row' }, h('span', {}, t('path.width')), wl, h('input', { type: 'range', min: 1, max: 5, value: game.pathWidth, oninput: (e) => { game.pathWidth = +e.target.value; wl.textContent = game.pathWidth; } }))));
+    }
     if (tool?.type === 'raise' || tool?.type === 'lower') {
       box.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', {}, '◻'), h('input', { type: 'range', min: 1, max: 3, value: game.brush, oninput: (e) => { game.brush = +e.target.value; } }), h('span', {}, '◼'))));
     }
