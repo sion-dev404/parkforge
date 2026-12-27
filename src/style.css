@@ -149,3 +149,77 @@ body.playing #bottom, body.playing .side, body.playing #goals, body.playing #cs,
   #play .phint { display: none; }
 }
 @media (max-width: 760px) { #play .pbars { width: 170px; top: 64px; } #confirm { bottom: 190px; } #play .pact { bottom: 190px; } }
+
+/* ================= 폰 전용 UI (가로 화면 우선, 높이 360px 기준) ================= */
+html, body { overscroll-behavior: none; }
+#rotate { display: none; position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translateX(-50%); z-index: 60; background: rgba(37,48,43,.92); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px; max-width: 90vw; text-align: center; }
+html.phone.portrait #rotate:not(.dismissed) { display: block; }
+html.phone { font-size: 13px; }
+html.phone body { height: 100dvh; }
+html.phone #top { top: calc(env(safe-area-inset-top) + 4px); left: calc(env(safe-area-inset-left) + 4px); right: calc(env(safe-area-inset-right) + 4px); gap: 4px; align-items: center; }
+html.phone .chip { flex-direction: row; align-items: baseline; gap: 5px; padding: 3px 8px; min-width: 0; border-radius: 8px; }
+html.phone .chip small { font-size: 10px; }
+html.phone .chip b { font-size: 13px; }
+html.phone .chip.name { display: none; }
+html.phone .seg button { padding: 0 8px; min-width: 30px; font-size: 12px; height: 30px; }
+html.phone #top .btn { padding: 0 10px; font-size: 12px; height: 30px; border-radius: 8px; }
+html.phone #top .btn.danger { font-size: 11px; }
+
+/* 왼쪽 세로 메뉴 + 접히는 시설 목록 */
+html.phone #tabs { position: fixed; left: calc(env(safe-area-inset-left) + 4px); top: 42px; flex-direction: column; gap: 3px; z-index: 5; max-height: calc(100dvh - 48px); overflow-y: auto; }
+html.phone #tabs button { border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px; width: 66px; font-size: 11.5px; line-height: 1.15; background: var(--panel); }
+html.phone #tabs button.on { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); }
+html.phone #bottom { left: calc(env(safe-area-inset-left) + 76px); right: calc(env(safe-area-inset-right) + 50px); bottom: calc(env(safe-area-inset-bottom) + 4px); gap: 4px; }
+html.phone #bottom.closed #items { display: none; }
+html.phone #items { padding: 5px; gap: 5px; border-radius: 10px; max-width: 100%; }
+html.phone .item { min-width: 94px; padding: 5px 8px; }
+html.phone .item b { font-size: 12.5px; }
+html.phone .item small { font-size: 10.5px; }
+html.phone .card { min-width: 170px; padding: 6px 10px; font-size: 12px; }
+html.phone #hint { font-size: 11px; padding: 3px 8px; }
+
+/* 카메라 버튼: 오른쪽 세로, 작고 반투명 */
+html.phone #camBtns { right: calc(env(safe-area-inset-right) + 4px); top: 42px; transform: none; gap: 3px; z-index: 5; }
+html.phone #camBtns .btn { width: 38px; height: 33px; padding: 0; min-width: 0; font-size: 14px; opacity: .85; }
+
+/* 선택 정보 / 목표 / 코스터 설계 / 확정 바 */
+html.phone .side { top: 42px; bottom: auto; left: auto; right: calc(env(safe-area-inset-right) + 48px); width: 232px; max-height: calc(100dvh - 54px); padding: 8px 10px; font-size: 12px; }
+html.phone .side h3 { font-size: 14px; }
+html.phone #goals { display: none; }
+html.phone #cs { top: 42px; width: min(430px, 56vw); padding: 6px 10px; }
+html.phone #cs p { font-size: 11px; margin: 2px 0 6px; }
+html.phone #confirm { bottom: calc(env(safe-area-inset-bottom) + 70px); }
+html.phone #confirm .btn { padding: 8px 14px; font-size: 14px; }
+html.phone #toasts { top: 42px; }
+html.phone .toast { font-size: 12px; padding: 6px 10px; }
+
+/* 직접하기 HUD */
+html.phone #play .pbars { top: 42px; left: calc(env(safe-area-inset-left) + 6px); width: 150px; padding: 6px 8px; font-size: 11px; border-radius: 10px; }
+html.phone #play .pmoney { font-size: 12px; margin-bottom: 3px; }
+html.phone #play .prow { grid-template-columns: 38px 1fr; gap: 4px; }
+html.phone #play .joy { left: calc(env(safe-area-inset-left) + 22px); bottom: calc(env(safe-area-inset-bottom) + 16px); width: 124px; height: 124px; }
+html.phone #play .knob { left: 36px; top: 36px; width: 52px; height: 52px; }
+html.phone #play .prun { right: calc(env(safe-area-inset-right) + 18px); bottom: calc(env(safe-area-inset-bottom) + 16px); width: 72px; height: 72px; font-size: 13px; }
+html.phone #play .pact { left: auto; transform: none; right: calc(env(safe-area-inset-right) + 102px); bottom: calc(env(safe-area-inset-bottom) + 22px); padding: 10px 16px; font-size: 14px; max-width: 40vw; }
+html.phone #play .pexit, html.phone #play .phint { display: none; }
+
+/* 메뉴·모달 */
+html.phone .veil { padding: 6px; }
+html.phone .modal { padding: 12px 14px; max-height: calc(100dvh - 12px); width: min(580px, 100%); }
+html.phone .modal h2 { font-size: 17px; margin-bottom: 8px; }
+html.phone .menu-card .logo { font-size: 26px; }
+html.phone .menu-card .sub { margin: 0 0 8px; font-size: 12px; }
+html.phone .menu-card .col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+html.phone .menu-card .col .btn { padding: 8px 10px; font-size: 13px; }
+html.phone .menu-card .col .btn small { font-size: 10.5px; }
+html.phone .menu-card .col .two { display: contents; }
+html.phone .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+html.phone.portrait #top { flex-wrap: wrap; }
+html.phone.portrait .menu-card .col { grid-template-columns: 1fr; }
+html.phone .menu-card .col { grid-template-columns: repeat(3, 1fr); }
+html.phone .menu-card .col .btn { padding: 9px 10px; font-size: 13px; }
+html.phone .menu-card .col .btn small { display: none; }
+html.phone .menu-card .col .btn.pri { grid-column: 1 / -1; }
+html.phone .menu-card .logo { font-size: 22px; }
+html.phone .menu-card .sub { display: none; }
+html.phone.portrait .menu-card .col { grid-template-columns: 1fr; }

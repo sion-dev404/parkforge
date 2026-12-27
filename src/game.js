@@ -549,7 +549,8 @@ export class Game {
     }
     this.refreshTerrain(); this.rebuildPathMesh(); this.recomputeAccess();
     this.ticket = 20; this.bargainAll = true; this.staff.jan = 8; this.staff.mech = 8; this.syncStaff();
-    for (let i = 0; i < 150; i++) { const gu = this.spawnGuest(); gu.stay = rnd(300, 900); this.guests.push(gu); }
+    const pathIdx = []; for (let i = 0; i < this.path.length; i++) if (this.path[i]) pathIdx.push(i);
+    for (let i = 0; i < 150; i++) { const gu = this.spawnGuest(); gu.stay = rnd(300, 900); const k = pathIdx[(Math.random() * pathIdx.length) | 0]; gu.tx = k % N; gu.tz = (k / N) | 0; gu.x = (gu.tx + 0.5) * TS + rnd(-0.6, 0.6); gu.z = (gu.tz + 0.5) * TS + rnd(-0.6, 0.6); this.guests.push(gu); }
     this.cam = { x: N, z: N * 1.0, yaw: 0.6, pitch: 0.6, dist: 120 };
     return built;
   }
@@ -765,7 +766,7 @@ export class Game {
       if (nxt >= 0 && this.path[nxt]) { g.ntx = nxt % N; g.ntz = (nxt / N) | 0; } else { g.path = []; g.goal = null; }
     }
     if (g.ntx >= 0) {
-      const tx = (g.ntx + 0.5) * TS + g.off * 0.5, tz = (g.ntz + 0.5) * TS + g.off * 0.3;
+      const tx = (g.ntx + 0.5) * TS + g.off * 1.4, tz = (g.ntz + 0.5) * TS + g.off * 0.8;
       const dx = tx - g.x, dz = tz - g.z, d = Math.hypot(dx, dz), sp = (staff ? 1.9 : 1.7) * dt;
       g.bob += dt * 9; g.face = Math.atan2(dx, dz);
       if (d <= sp) {

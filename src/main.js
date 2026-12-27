@@ -22,7 +22,7 @@ const KIND_COLOR = { ride: '#2e86ab', shop: '#e4572e', scenery: '#3fa34d', tool:
 
 // ---------- 효과음 ----------
 let audio = null;
-const prefs = Object.assign({ sound: true, shadows: true, quality: 'high', maxGuests: 1500 }, JSON.parse(localStorage.getItem('pf_prefs') || '{}'));
+const prefs = Object.assign({ sound: true, shadows: true, quality: 'high', maxGuests: 1500, fullscreen: true }, JSON.parse(localStorage.getItem('pf_prefs') || '{}'));
 function sfx(kind) {
   if (!prefs.sound) return;
   try {
@@ -42,7 +42,7 @@ function toast(msg) {
 }
 
 // ---------- 게임 / 상태 ----------
-const state = { tab: 'tools', cfg: null, inGame: false, player: auth.get(), paused: false };
+const state = { tab: 'tools', drawer: false, cfg: null, inGame: false, player: auth.get(), paused: false };
 let game, ui = {}, selectedObj = null;
 
 function boot() {
@@ -83,7 +83,8 @@ function buildHud() {
   ui.top.append(mk('name', ''), mk('cash', 'top.cash'), mk('guests', 'top.guests'), mk('rating', 'top.rating'), mk('time', 'top.day'), ui.warn = h('button', { class: 'btn danger hide', onclick: () => { game.autoConnect(); updateHud(); } }), h('div', { class: 'spacer' }));
   ui.speed = h('div', { class: 'seg' }, ...[[0, '||'], [1, '1x'], [2, '2x'], [4, '4x']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => setSpeed(v), title: v === 0 ? t('top.pause') : '' }, l)));
   ui.playBtn = h('button', { class: 'btn pri', onclick: togglePlay }, t('play.enter'));
-  ui.top.append(ui.speed, ui.playBtn, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
+  ui.fsBtn = h('button', { class: 'btn', onclick: toggleFullscreen }, document.fullscreenElement ? t('fs.exit') : t('fs.enter'));
+  ui.top.append(ui.speed, ui.playBtn, ui.fsBtn, h('button', { class: 'btn', onclick: () => showPauseMenu() }, '☰'));
   ui.bottom = h('div', { id: 'bottom' }, ui.hint = h('div', { id: 'hint', class: 'hide' }), ui.tabs = h('div', { id: 'tabs' }), ui.items = h('div', { id: 'items' }));
   ui.side = h('div', { class: 'side hide' });
   ui.goals = h('div', { id: 'goals', class: 'hide' });
@@ -96,14 +97,16 @@ function buildHud() {
   setupJoy(ui.joyEl, ui.knob);
   ui.runBtn.addEventListener('pointerdown', (e) => { game.joy.run = true; ui.runBtn.setPointerCapture(e.pointerId); });
   ui.runBtn.addEventListener('pointerup', () => { game.joy.run = false; }); ui.runBtn.addEventListener('pointercancel', () => { game.joy.run = false; });
-  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs, ui.confirm, ui.camBtns, ui.play);
+  ui.rotate = h('div', { id: 'rotate', onclick: () => ui.rotate.classList.add('dismissed') }, t('hint.rotate'));
+  ui0.append(ui.top, ui.bottom, ui.side, ui.goals, ui.cs, ui.confirm, ui.camBtns, ui.play, ui.rotate);
   buildTabs();
 }
 function buildTabs() {
   const tabs = [['tools', 'cat.tools'], ['rides', 'cat.rides'], ['water', 'cat.water'], ['shops', 'cat.shops'], ['scenery', 'cat.scenery'], ['staff', 'tool.staff'], ['park', 'stat.value']];
-  ui.tabs.replaceChildren(...tabs.map(([id, k]) => h('button', { class: state.tab === id ? 'on' : '', onclick: () => { state.tab = id; buildTabs(); }, 'data-id': id }, id === 'park' ? t('top.ticket') + ' · ' + t('stat.value').split(' ')[0] : t(k))));
-  buildItems();
+  ui.tabs.replaceChildren(...tabs.map(([id, k]) => h('button', { class: state.tab === id ? 'on' : '', onclick: () => { state.drawer = !(isPhone() && state.tab === id && state.drawer); state.tab = id; buildTabs(); }, 'data-id': id }, id === 'park' ? t('top.ticket') + ' · ' + t('stat.value').split(' ')[0] : t(k))));
+  buildItems(); applyDrawer();
 }
+function applyDrawer() { if (ui.bottom) ui.bottom.classList.toggle('closed', isPhone() && !state.drawer); }
 function costLabel(c) { return game.mode === 'sandbox' ? '' : fmt(c); }
 function itemBtn(label, sub, color, on, onclick, na) {
   return h('button', { class: 'item' + (on ? ' on' : '') + (na ? ' na' : ''), style: { '--c': color }, onclick }, h('b', {}, label), h('small', {}, sub));
@@ -157,11 +160,15 @@ function buildItems() {
   }
   updateHint();
 }
-function onTool() { if (!game || !ui.items) return; buildItems(); updateConfirm(); }
+function onTool() {
+  if (!game || !ui.items) return;
+  if (isPhone()) { const tl = game.tool; const keep = tl && (['path', 'raise', 'lower', 'coaster'].includes(tl.type) || (tl.type === 'place' && CAT[tl.id].hgt)); if (!keep) state.drawer = false; }
+  buildItems(); applyDrawer(); updateConfirm();
+}
 function updateHint() {
   if (!game || !ui.hint) return;
   const tl = game.tool; let msg = '';
-  if (tl?.type === 'place') msg = `${t('build.place')} · ${t('build.rotate')}`;
+  if (tl?.type === 'place') msg = IS_TOUCH ? t('build.place.touch') : `${t('build.place')} · ${t('build.rotate')}`;
   else if (tl?.type === 'path') msg = t('build.hint.path');
   else if (tl?.type === 'raise' || tl?.type === 'lower') msg = t('build.hint.terrain');
   else if (tl?.type === 'bulldoze') msg = t('build.hint.bulldoze');
@@ -323,12 +330,13 @@ function showSettings(after) {
   const sh = h('select', { onchange: (e) => { prefs.shadows = e.target.value === '1'; savePrefs(); game.opt.shadows = prefs.shadows; game.applyOptions(); } }, h('option', { value: 1, selected: prefs.shadows }, t('set.on')), h('option', { value: 0, selected: !prefs.shadows }, t('set.off')));
   const q = h('select', { onchange: (e) => { prefs.quality = e.target.value; savePrefs(); game.opt.quality = prefs.quality; game.applyOptions(); } }, h('option', { value: 'high', selected: prefs.quality === 'high' }, t('set.q.high')), h('option', { value: 'low', selected: prefs.quality === 'low' }, t('set.q.low')));
   const mg = h('select', { onchange: (e) => { prefs.maxGuests = +e.target.value; savePrefs(); game.maxGuests = prefs.maxGuests; } }, ...[700, 1500, 3000, 6000].map((v) => h('option', { value: v, selected: v === prefs.maxGuests }, v.toLocaleString())));
+  const fsSel = h('select', { onchange: (e) => { prefs.fullscreen = e.target.value === '1'; savePrefs(); } }, h('option', { value: 1, selected: prefs.fullscreen !== false }, t('set.on')), h('option', { value: 0, selected: prefs.fullscreen === false }, t('set.off')));
   const msg = h('div', { class: 'note ok' });
   const save = h('button', { class: 'btn pri', onclick: async () => {
     const n = nick.value.trim(); localStorage.setItem('pf_nick', n); if (!n) return;
     try { await api.ensurePlayer(n); msg.textContent = t('toast.saved'); } catch (e) { msg.textContent = t(errKey(e)); }
   } }, t('set.save'));
-  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q), field(t('set.maxguests'), mg)));
+  modal(t('menu.settings'), h('div', {}, field(t('set.language'), lang), field(t('set.nickname'), h('div', { style: { display: 'flex', gap: '8px' } }, nick, save)), msg, field(t('set.sound'), sound), field(t('set.shadows'), sh), field(t('set.quality'), q), field(t('set.maxguests'), mg), field(t('set.fullscreen'), fsSel), deferredInstall ? field('', h('button', { class: 'btn', onclick: async () => { deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch { /* 무시 */ } deferredInstall = null; closeModal(); } }, t('install.app'))) : null));
 }
 function savePrefs() { localStorage.setItem('pf_prefs', JSON.stringify(prefs)); }
 
@@ -425,8 +433,8 @@ function renderPlayBars() {
   ui.bars.replaceChildren(h('div', { class: 'pmoney' }, t('play.money') + ' ' + (p.money === Infinity ? '∞' : fmt(p.money))), row('play.happy', p.happy), row('play.hunger', p.hunger), row('play.thirst', p.thirst), row('play.toilet', p.toilet));
 }
 function setupJoy(el, knob) {
-  let id = null; const R = 55;
-  const set = (e) => { const r = el.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy); if (d > R) { dx = dx / d * R; dy = dy / d * R; } knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; game.joy.x = dx / R; game.joy.y = dy / R; };
+  let id = null; const getR = () => Math.max(30, el.clientWidth * 0.36);
+  const set = (e) => { const R = getR(); const r = el.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy); if (d > R) { dx = dx / d * R; dy = dy / d * R; } knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'; game.joy.x = dx / R; game.joy.y = dy / R; };
   el.addEventListener('pointerdown', (e) => { id = e.pointerId; el.setPointerCapture(id); set(e); e.preventDefault(); });
   el.addEventListener('pointermove', (e) => { if (e.pointerId === id) set(e); });
   const end = (e) => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; game.joy.x = game.joy.y = 0; };
@@ -439,5 +447,26 @@ function updateConfirm() {
   ui.confirmOk.textContent = tl.type === 'bulldoze' ? t('tool.bulldoze') : (tl.type === 'coaster' ? t('cs.points') + ' +' : t('confirm.ok'));
   ui.confirmRot.classList.toggle('hide', tl.type !== 'place');
 }
+// ---------- 폰: 전체화면 · 폰 전용 레이아웃 ----------
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; });
+function isPhone() { return document.documentElement.classList.contains('phone'); }
+function applyPhoneClass() {
+  const de = document.documentElement; const phone = IS_TOUCH && Math.min(innerWidth, innerHeight) <= 520;
+  de.classList.toggle('phone', phone); de.classList.toggle('portrait', innerHeight > innerWidth);
+  applyDrawer();
+}
+async function goFullscreen() {
+  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* 미지원 */ }
+  try { await screen.orientation.lock('landscape'); } catch { /* 미지원 */ }
+}
+function toggleFullscreen() {
+  if (document.fullscreenElement) { document.exitFullscreen?.(); prefs.fullscreen = false; savePrefs(); }
+  else { prefs.fullscreen = true; savePrefs(); goFullscreen(); }
+}
+document.addEventListener('fullscreenchange', () => { if (ui.fsBtn) ui.fsBtn.textContent = document.fullscreenElement ? t('fs.exit') : t('fs.enter'); setTimeout(() => { game?.resize(); applyPhoneClass(); }, 150); });
+addEventListener('resize', applyPhoneClass); addEventListener('orientationchange', () => setTimeout(applyPhoneClass, 200));
+if (IS_TOUCH) { const once = () => { document.removeEventListener('pointerup', once, true); if (prefs.fullscreen !== false && !document.fullscreenElement) goFullscreen(); }; document.addEventListener('pointerup', once, true); }
+applyPhoneClass();
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#modal-root').firstChild && state.inGame && !$('.menu-card .logo')) closeModal(); });
 boot();
