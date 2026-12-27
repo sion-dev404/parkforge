@@ -122,7 +122,7 @@ const D = {
   'cs.undo': ['되돌리기', 'Undo', '元に戻す', '撤销'],
   'cs.finish': ['완성', 'Finish', '完成', '完成'],
   'cs.cancel': ['설계 취소', 'Cancel design', '設計をやめる', '取消设计'],
-  'cs.need': ['지점이 최소 4개 필요합니다', 'At least 4 points are required', 'ポイントが最低4つ必要です', '至少需要4个节点'],
+  'cs.need': ['지점이 최소 3개 필요합니다', 'At least 3 points are required', 'ポイントが最低3つ必要です', '至少需要3个节点'],
   'cs.station': ['승강장', 'Station', '乗り場', '站台'],
   'cs.nodeinvalid': ['이 위치에는 지점을 놓을 수 없습니다', 'Cannot place a point here', 'ここにはポイントを置けません', '无法在此放置节点'],
   'cs.done': ['롤러코스터가 완성되었습니다!', 'Roller coaster complete!', 'ジェットコースター完成!', '过山车建成!'],

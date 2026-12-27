@@ -171,7 +171,6 @@ export class Game {
     for (let dz = 0; dz < f.d; dz++) for (let dx = 0; dx < f.w; dx++) {
       const tx = x + dx, tz = z + dz;
       if (!inMap(tx, tz) || this.occ[ti(tx, tz)] || this.path[ti(tx, tz)]) return false;
-      if (tz < 1 && type !== 'gate') return false;
     }
     return true;
   }
@@ -225,7 +224,7 @@ export class Game {
     const ob = { id: this.nextId++, type: 'coaster', kind: 'ride', nodes, color, name, price, open: true, queue: [], riding: [], state: 'idle', timer: 0, runT: 0,
       broken: false, fix: 0, rel: 100, riders: 0, revenue: 0, visits: 0, cost, access: [], cap: 16, f: { x: nodes[0][0], z: nodes[0][1], w: 1, d: 1 }, model: null };
     this.buildCoasterVisual(ob);
-    for (const nd of nodes) this.occ[ti(nd[0], nd[1])] = ob.id;
+    for (const nd of nodes) if (!this.occ[ti(nd[0], nd[1])]) this.occ[ti(nd[0], nd[1])] = ob.id;
     this.objs.set(ob.id, ob);
     this.recomputeAccess(); this.changed();
     return ob;
@@ -582,7 +581,7 @@ export class Game {
       if (a) { this.access.visible = true; this.access.position.set((a[0] + 0.5) * TS, L * HU + 0.2, (a[1] + 0.5) * TS); }
       this.showOverlay(f, col, L * HU); this.hoverInfo = { x, z, r, ok };
     } else if (tl.type === 'path') {
-      const ok = !this.occ[ti(hx, hz)] && hz >= 1;
+      const ok = !this.occ[ti(hx, hz)];
       this.showOverlay({ x: hx, z: hz, w: 1, d: 1 }, ok ? 0x3fd07a : 0xe0463e, this.groundAt(hx + 0.5, hz + 0.5)); this.hoverInfo = { x: hx, z: hz, ok };
     } else if (tl.type === 'bulldoze' || tl.type === 'select') {
       const id = this.occ[ti(hx, hz)]; const o = id ? this.objs.get(id) : null;
@@ -607,7 +606,7 @@ export class Game {
       if (CAT[tl.id].cost > this.money()) { this.cb.toast?.(t('build.nomoney')); this.cb.sfx?.('bad'); return; }
       const ob = this.addObject(tl.id, h.x, h.z, h.r); if (ob) this.cb.sfx?.('build');
     } else if (tl.type === 'path') {
-      if (this.occ[ti(hx, hz)] || this.path[ti(hx, hz)] || hz < 1) return;
+      if (this.occ[ti(hx, hz)] || this.path[ti(hx, hz)]) return;
       if (!this.spend(PATH_COST)) { if (!drag) this.cb.toast?.(t('build.nomoney')); return; }
       this.setPath(hx, hz, 1); this.rebuildPathMesh(); this.recomputeAccess(); this.changed(); if (!drag) this.cb.sfx?.('build');
     } else if (tl.type === 'bulldoze') {
@@ -640,7 +639,7 @@ export class Game {
     const key = cx + ',' + cz + ',' + dir; if (this.lastEdit === key) return; this.lastEdit = key;
     const list = [];
     for (let z = cz - br + 1; z <= cz + br - 1; z++) for (let x = cx - br + 1; x <= cx + br - 1; x++) {
-      if (x < 0 || z < 0 || x > N || z > N || z < 8) continue;
+      if (x < 0 || z < 0 || x > N || z > N) continue;
       let blocked = false;
       for (const [ox, oz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) { const tx = x + ox, tz = z + oz; if (inMap(tx, tz) && this.occ[ti(tx, tz)]) blocked = true; }
       if (blocked) continue;
@@ -655,22 +654,18 @@ export class Game {
   // ---------- 롤러코스터 설계 ----------
   startCoaster() { this.cs = { nodes: [], h: 6, hover: null }; this.updateCsVisual(); this.cb.cs?.(this.cs); }
   cancelCoaster() { this.cs = null; this.csLine.visible = false; this.csPts.clear(); this.cb.cs?.(null); }
-  csSetH(d) { if (!this.cs) return; this.cs.h = clamp(this.cs.h + d, 1, 44); this.updateCsVisual(); this.cb.cs?.(this.cs); }
+  csSetH(d) { if (!this.cs) return; this.cs.h = clamp(this.cs.h + d, 0, 160); this.updateCsVisual(); this.cb.cs?.(this.cs); }
   csUndo() { if (!this.cs || !this.cs.nodes.length) return; this.cs.nodes.pop(); this.updateCsVisual(); this.cb.cs?.(this.cs); }
   csCost() { return COASTER_STATION_COST + Math.max(0, this.cs?.nodes.length || 0) * COASTER_NODE_COST; }
   csNodeOk(x, z) {
-    if (!inMap(x, z) || z < 1) return false;
-    if (this.occ[ti(x, z)] || this.path[ti(x, z)]) return false;
-    if (this.cs.nodes.some((n) => n[0] === x && n[1] === z)) return false;
-    const last = this.cs.nodes[this.cs.nodes.length - 1];
-    if (last && Math.hypot(last[0] - x, last[1] - z) > 9) return false;
-    return true;
+    if (!inMap(x, z)) return false;
+    return !this.cs.nodes.some((n) => n[0] === x && n[1] === z);
   }
   updateCoasterHover(hx, hz) {
     const cs = this.cs; if (!cs) return;
     const ok = this.csNodeOk(hx, hz); const gl = this.groundAt(hx + 0.5, hz + 0.5);
     this.showOverlay({ x: hx, z: hz, w: 1, d: 1 }, ok ? 0x3fd07a : 0xe0463e, gl);
-    const nh = ok ? [hx, hz, cs.nodes.length === 0 ? Math.ceil(gl / HU) + 1 : Math.max(cs.h, Math.ceil(gl / HU) + 1)] : null;
+    const nh = ok ? [hx, hz, cs.nodes.length === 0 ? Math.ceil(gl / HU) + 1 : cs.h] : null;
     const prev = cs.hover; cs.hover = nh;
     if ((prev && nh && prev[0] === nh[0] && prev[1] === nh[1] && prev[2] === nh[2]) || (!prev && !nh)) return;
     this.updateCsVisual();
@@ -679,15 +674,13 @@ export class Game {
     const cs = this.cs; if (!cs) return;
     if (!this.csNodeOk(hx, hz)) { this.cb.toast?.(t('cs.nodeinvalid')); this.cb.sfx?.('bad'); return; }
     const gl = Math.ceil(this.groundAt(hx + 0.5, hz + 0.5) / HU);
-    const h = cs.nodes.length === 0 ? gl + 1 : Math.max(cs.h, gl + 1);
+    const h = cs.nodes.length === 0 ? gl + 1 : cs.h;
     cs.nodes.push([hx, hz, h]); if (cs.nodes.length === 1) cs.h = h + 2;
     this.cb.sfx?.('tick'); this.updateCsVisual(); this.cb.cs?.(cs);
   }
   csFinish() {
     const cs = this.cs; if (!cs) return false;
-    if (cs.nodes.length < 4) { this.cb.toast?.(t('cs.need')); return false; }
-    const f = cs.nodes[0], l = cs.nodes[cs.nodes.length - 1];
-    if (Math.hypot(f[0] - l[0], f[1] - l[1]) > 10) { this.cb.toast?.(t('cs.nodeinvalid')); return false; }
+    if (cs.nodes.length < 3) { this.cb.toast?.(t('cs.need')); return false; }
     if (this.csCost() > this.money()) { this.cb.toast?.(t('build.nomoney')); return false; }
     let n = 1; for (const o of this.objs.values()) if (o.type === 'coaster') n++;
     const color = COASTER_COLORS[(n - 1) % COASTER_COLORS.length];

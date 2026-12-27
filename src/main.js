@@ -215,7 +215,7 @@ function onCs(cs) {
     h('p', {}, cs.nodes.length === 0 ? t('cs.hint1') : t('cs.hint2')),
     h('div', { class: 'row' },
       h('span', {}, `${t('cs.height')}: `, h('b', {}, (cs.h * HU).toFixed(1) + ' ' + t('info.unit.m'))),
-      h('button', { class: 'btn', onclick: () => game.csSetH(-1) }, '−'), h('button', { class: 'btn', onclick: () => game.csSetH(1) }, '+'),
+      h('button', { class: 'btn', onclick: () => game.csSetH(-5) }, '−5'), h('button', { class: 'btn', onclick: () => game.csSetH(-1) }, '−'), h('button', { class: 'btn', onclick: () => game.csSetH(1) }, '+'), h('button', { class: 'btn', onclick: () => game.csSetH(5) }, '+5'),
       h('span', {}, `${t('cs.points')}: ${cs.nodes.length}`), h('span', {}, `${t('cs.cost')}: ${costLabel(game.csCost()) || '0'}`)),
     h('div', { class: 'row', style: { marginTop: '8px' } },
       h('button', { class: 'btn', onclick: () => game.csUndo() }, t('cs.undo')),

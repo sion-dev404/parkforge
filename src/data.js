@@ -2,7 +2,7 @@
 export const N = 48;          // 맵 한 변 타일 수
 export const TS = 2;          // 타일 한 변 길이(월드 단위)
 export const HU = 0.5;        // 높이 1단계(월드 단위)
-export const MAXH = 24;
+export const MAXH = 60;
 export const DAY_SEC = 80;    // 하루 길이(1배속 기준 초)
 
 // k: ride | shop | scenery
